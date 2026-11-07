@@ -1,0 +1,628 @@
+/* 总览页 */
+.overview-modern {
+  --ov-ink: var(--theme-ink, #263b34);
+  --ov-muted: var(--el-text-color-secondary, #6d7d76);
+  --ov-accent: var(--theme-accent, #618a6c);
+  --ov-soft: var(--theme-soft, #e2ece4);
+  --ov-well: var(--theme-bg, #f0f3f2);
+  --ov-danger: var(--el-color-danger, #cf3d4e);
+  --ov-motion: var(--duration, 220ms);
+  --ov-ease: var(--ease, cubic-bezier(.2, .7, .3, 1));
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  color: var(--ov-ink);
+  /* overview-fixed.css 中天气与书签行的 @container 规则依赖此容器 */
+  container-type: inline-size;
+}
+
+.overview-modern ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.overview-modern button:not(.el-button) {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+
+/* 布局 */
+.ov-main-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.ov-col {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.overview-modern .tasks-widget.app-card {
+  margin: 0;
+  padding: 20px !important;
+}
+
+/* 卡片 */
+.ov-card {
+  min-width: 0;
+  padding: 20px;
+  background: #fff;
+  border-radius: var(--card-radius, 14px);
+  box-shadow: var(--card-shadow, 0 2px 12px rgba(0, 0, 0, .04));
+}
+
+.ov-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  margin-bottom: 14px;
+}
+
+.ov-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ov-ink);
+}
+
+.ov-card-title svg {
+  color: var(--ov-accent);
+}
+
+.ov-card-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 8px;
+  margin-left: auto;
+}
+
+.ov-card-actions .el-button,
+.ov-card-head > .el-button,
+.ov-pane-head .el-button {
+  margin: 0;
+}
+
+.ov-card-actions .el-button svg {
+  margin-right: 4px;
+}
+
+.ov-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 96px;
+  margin: 0;
+  padding: 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ov-muted);
+}
+
+.ov-empty strong {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ov-ink);
+}
+
+/* 可点击的行（笔记、资料、续费、工具、指标）共用动效 */
+.ov-note-item,
+.ov-collection-item,
+.ov-tool-btn,
+.ov-metric-capsule,
+.ov-renewal-item {
+  cursor: pointer;
+  transition: transform var(--ov-motion) var(--ov-ease), background-color var(--ov-motion) var(--ov-ease);
+}
+
+.ov-note-item:active,
+.ov-collection-item:active,
+.ov-tool-btn:active,
+.ov-metric-capsule:active,
+.ov-renewal-item:active {
+  transform: scale(.98);
+}
+
+.ov-note-item:focus-visible,
+.ov-collection-item:focus-visible,
+.ov-tool-btn:focus-visible,
+.ov-metric-capsule:focus-visible,
+.ov-renewal-item:focus-visible,
+.ov-tab-btn:focus-visible {
+  outline: 2px solid var(--ov-accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .ov-note-item:hover,
+  .ov-collection-item:hover,
+  .ov-tool-btn:hover,
+  .ov-metric-capsule:hover,
+  .ov-renewal-item:hover {
+    background: var(--ov-soft);
+  }
+}
+
+/* 每日笔记 */
+.ov-notes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ov-note-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--ov-well);
+}
+
+.ov-note-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+.ov-note-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ov-note-date {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--ov-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-note-snippet {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ov-muted);
+}
+
+.ov-note-cat {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #fff;
+  font-size: 11px;
+  color: var(--ov-accent);
+}
+
+/* 书架 / 资料库 */
+.ov-tab-switch {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--ov-well);
+}
+
+.ov-tab-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 13px !important;
+  color: var(--ov-muted) !important;
+  cursor: pointer;
+  transition: background-color var(--ov-motion) var(--ov-ease), color var(--ov-motion) var(--ov-ease);
+}
+
+.ov-tab-btn.is-active {
+  background: #fff;
+  color: var(--ov-ink) !important;
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .08);
+}
+
+.ov-collection-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ov-collection-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--ov-well);
+  color: inherit;
+  text-decoration: none;
+}
+
+.ov-collection-icon {
+  flex-shrink: 0;
+  color: var(--ov-accent);
+}
+
+.ov-collection-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.ov-collection-detail {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--ov-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 常用工具 */
+.ov-tools-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ov-tool-btn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--ov-well);
+}
+
+.ov-tool-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background: #fff;
+  color: var(--ov-accent);
+}
+
+.ov-tool-texts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ov-tool-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ov-tool-desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--ov-muted);
+}
+
+/* 档案库 */
+.ov-asset-hub {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ov-asset-hub .ov-hub-header {
+  margin-bottom: 0;
+}
+
+.ov-metric-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ov-metric-capsule {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--ov-well);
+}
+
+.ov-metric-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+}
+
+.ov-metric-icon.account { background: #f1ecf7; color: #7b59a6; }
+.ov-metric-icon.server { background: #fdf3e7; color: #b06f22; }
+.ov-metric-icon.domain { background: #eaf2fb; color: #3b7ac4; }
+.ov-metric-icon.renewal { background: #fff; color: var(--ov-accent); }
+.has-overdue .ov-metric-icon.renewal { background: #fdebed; color: var(--ov-danger); }
+.has-overdue .ov-metric-num { color: var(--ov-danger); }
+
+.ov-metric-data {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ov-metric-num {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-metric-num small {
+  margin-left: 3px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ov-muted);
+}
+
+.ov-metric-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--ov-muted);
+}
+
+.ov-hub-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.ov-hub-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: var(--ov-well);
+}
+
+.ov-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+  margin-bottom: 10px;
+}
+
+.ov-pane-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ov-hub-pane .ov-empty {
+  flex: 1;
+}
+
+.ov-renewal-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ov-renewal-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.ov-renewal-type-tag {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--ov-soft);
+  font-size: 11px;
+  color: var(--ov-accent);
+}
+
+.ov-renewal-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.ov-renewal-status {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--ov-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-renewal-status.is-overdue,
+.ov-text-danger {
+  color: var(--ov-danger);
+  font-weight: 600;
+}
+
+.ov-finance-amount-row {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.ov-currency-sym {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ov-accent);
+}
+
+.ov-amount-num {
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -.02em;
+  color: var(--ov-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-amount-unit {
+  margin-left: 2px;
+  font-size: 13px;
+  color: var(--ov-muted);
+}
+
+.ov-finance-note {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--ov-muted);
+}
+
+.ov-health {
+  margin-top: auto;
+  padding-top: 18px;
+}
+
+.ov-health-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
+.ov-health-row strong {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-health-bar {
+  height: 6px;
+  margin: 8px 0 4px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #fff;
+}
+
+.ov-health-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--ov-accent);
+  transform-origin: left;
+  transition: transform 400ms var(--ov-ease);
+}
+
+.overview-modern .ov-health-action {
+  height: auto;
+  margin-top: 4px;
+  padding: 2px 0;
+  font-size: 12px;
+}
+
+/* 响应式 */
+@media (max-width: 1100px) {
+  .ov-main-grid,
+  .ov-hub-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ov-metric-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 700px) {
+  .overview-modern,
+  .ov-col {
+    gap: 16px;
+  }
+  .ov-card,
+  .overview-modern .tasks-widget.app-card {
+    padding: 16px !important;
+  }
+  .ov-metric-capsule {
+    padding: 12px;
+    gap: 10px;
+  }
+  .ov-metric-icon {
+    width: 34px;
+    height: 34px;
+  }
+  .ov-hub-pane {
+    padding: 14px;
+  }
+}
+
+@media (max-width: 480px) {
+  .ov-tools-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ov-note-item,
+  .ov-collection-item,
+  .ov-tool-btn,
+  .ov-metric-capsule,
+  .ov-renewal-item,
+  .ov-tab-btn,
+  .ov-health-bar span {
+    transition: none;
+  }
+  .ov-note-item:active,
+  .ov-collection-item:active,
+  .ov-tool-btn:active,
+  .ov-metric-capsule:active,
+  .ov-renewal-item:active {
+    transform: none;
+  }
+}
