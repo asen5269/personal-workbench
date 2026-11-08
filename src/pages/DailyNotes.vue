@@ -6,6 +6,8 @@ import AppCard from '../components/AppCard.vue'
 import NoteEditor from '../components/NoteEditor.vue'
 import AppDialog from '../components/AppDialog.vue'
 import '../css/notes.css'
+import { useRoute } from 'vue-router'
+const route=useRoute()
 import { notesMarkdown, notesWord, notesExcel, noteTime } from '../utils/note-export.js'
 const vLoading=ElLoading.directive
 const defaultCategories=[{name:'工作',icon:IconBriefcase},{name:'创意',icon:IconBulb},{name:'学习',icon:IconBook},{name:'生活',icon:IconHome}]
@@ -44,7 +46,7 @@ async function load(append=false){
   finally{if(current===request){loading.value=false;await nextTick();if(loadSentinel.value&&observer){observer.unobserve(loadSentinel.value);observer.observe(loadSentinel.value)}}}
 }
 
-onMounted(async()=>{try{if(!localStorage.getItem('workbench-notes-sqlite-migrated')){const old=JSON.parse(localStorage.getItem('workbench-daily-notes')||'[]');for(const note of old)await api('/api/notes/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([note])});localStorage.setItem('workbench-notes-sqlite-migrated','1')}ready.value=true;observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting)&&!problem.value&&!loading.value)load(true)},{rootMargin:'160px'});if(loadSentinel.value)observer.observe(loadSentinel.value);await load()}catch(error){problem.value='笔记迁移失败：'+error.message;loading.value=false}})
+onMounted(async()=>{try{if(!localStorage.getItem('workbench-notes-sqlite-migrated')){const old=JSON.parse(localStorage.getItem('workbench-daily-notes')||'[]');for(const note of old)await api('/api/notes/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([note])});localStorage.setItem('workbench-notes-sqlite-migrated','1')}ready.value=true;if(typeof route.query.note==='string')edit({id:route.query.note});else if(route.query.new==='1')edit();observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting)&&!problem.value&&!loading.value)load(true)},{rootMargin:'160px'});if(loadSentinel.value)observer.observe(loadSentinel.value);await load()}catch(error){problem.value='笔记迁移失败：'+error.message;loading.value=false}})
 onBeforeUnmount(()=>{clearTimeout(searchTimer);observer?.disconnect();request++})
 const notesGrid=ref(null)
 async function toggleView(){

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": ["app", "dmg"],
+    "resources": {
+      "../artifacts/desktop-install-resources/": null,
+      "../artifacts/desktop-crt/": null,
+      "../artifacts/desktop-payload-macos/": "payload/"
+    },
+    "macOS": {
+      "minimumSystemVersion": "12.0",
+      "signingIdentity": "-"
+    }
+  }
+}

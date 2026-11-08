@@ -2,7 +2,8 @@ import { execFile } from 'node:child_process'
 import { join } from 'node:path'
 
 const root = join(import.meta.dirname,'../..')
-export const pdfPython = process.env.WORKBENCH_PDF_PYTHON || join(root,'.venv-pdf',process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
+// 引擎包导入后会改写环境变量，所以每次调用时读取
+export const pdfPython = () => process.env.WORKBENCH_PDF_PYTHON || join(root,'.venv-pdf',process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
 const script = join(root,'server/python/pdf_to_docx.py')
 let running = false
 const failure = (statusCode,message) => Object.assign(new Error(message),{statusCode})
@@ -12,7 +13,7 @@ export async function pdfToWord(buffer) {
   running = true
   try {
     return await new Promise((resolve,reject) => {
-      const child = execFile(pdfPython,['-I',script],{encoding:'buffer',timeout:120000,maxBuffer:80*1024**2,windowsHide:true},(error,stdout) => {
+      const child = execFile(pdfPython(),['-I',script],{encoding:'buffer',timeout:120000,maxBuffer:80*1024**2,windowsHide:true},(error,stdout) => {
         if (!error) return resolve(stdout)
         if (error.code === 'ENOENT' || error.code === 6) return reject(failure(503,'PDF 转 Word 组件未安装，请按项目说明安装转换依赖'))
         if (error.killed) return reject(failure(504,'转换超过 2 分钟，请拆分 PDF 后重试'))

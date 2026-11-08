@@ -5,11 +5,14 @@ import { resolve, join } from 'node:path'
 import assert from 'node:assert/strict'
 import { PDFDocument } from 'pdf-lib'
 import sharp from 'sharp'
-const root=resolve(process.argv[2]||resolve(import.meta.dirname,'../artifacts/desktop-payload'))
+const win=process.platform==='win32'
+const root=resolve(process.argv[2]||resolve(import.meta.dirname,win?'../artifacts/desktop-payload':'../artifacts/desktop-payload-macos'))
+const packs=resolve(process.argv[3]||resolve(import.meta.dirname,'../artifacts/release/engines'))
+assert.ok(!existsSync(join(root,'engines')),'核心包不应再包含转换引擎')
 const data=mkdtempSync(join(tmpdir(),'workbench-desktop-test-')),ready=join(data,'ready')
 const token=crypto.randomUUID()
-const env={...process.env,PATH:join(process.env.SystemRoot,'System32'),NODE_PATH:'',PYTHONHOME:'',PYTHONPATH:'',WORKBENCH_DESKTOP:'1',WORKBENCH_PORT:'0',WORKBENCH_DATA_DIR:data,WORKBENCH_SESSION_TOKEN:token,WORKBENCH_READY_FILE:ready}
-const child=spawn(join(root,'node.exe'),[join(root,'desktop/server-bootstrap.js')],{cwd:tmpdir(),env,windowsHide:true,stdio:['ignore','pipe','pipe']})
+const env={...process.env,PATH:win?join(process.env.SystemRoot,'System32'):'/usr/bin:/bin',NODE_PATH:'',PYTHONHOME:'',PYTHONPATH:'',WORKBENCH_DESKTOP:'1',WORKBENCH_PORT:'0',WORKBENCH_DATA_DIR:data,WORKBENCH_SESSION_TOKEN:token,WORKBENCH_READY_FILE:ready,WORKBENCH_PACK_DIRS:packs,WORKBENCH_7Z:win?join(process.env.USERPROFILE,'scoop/apps/7zip/current/7z.exe'):''}
+const child=spawn(join(root,win?'node.exe':'node'),[join(root,'desktop/server-bootstrap.js')],{cwd:tmpdir(),env,windowsHide:true,stdio:['ignore','pipe','pipe']})
 let logs='';child.stdout.on('data',chunk=>logs+=chunk);child.stderr.on('data',chunk=>logs+=chunk)
 try{
   for(let i=0;!existsSync(ready);i++){if(i>600||child.exitCode!==null)throw Error('Backend failed: '+logs);await new Promise(r=>setTimeout(r,100))}
@@ -28,14 +31,35 @@ try{
     assert.ok((await response.arrayBuffer()).byteLength>0)
   }
   await convert('test.png',await sharp({create:{width:16,height:16,channels:3,background:'#618a6c'}}).png().toBuffer(),'image',{format:'webp'})
+  const json=async(path,options)=>{const response=await fetch(url+path,{...options,headers:{...headers,...options?.headers}});const body=await response.json();if(!response.ok)throw Error(path+': '+body.error);return body}
+  // 核心包不带引擎：此时应全部缺失
+  const before=await json('/api/engines')
+  assert.ok(before.engines.every(engine=>engine.source===null),'清空 PATH 后不应找到任何转换引擎：'+JSON.stringify(before.engines))
+  console.log('Engine packs found:',before.packs.map(pack=>pack.name+(pack.error?' ('+pack.error+')':'')).join(', ')||'none')
+  // 也验证后端引用的 src/ 共享模块（信息管理字段）已打进 payload
+  assert.equal((await json('/api/entries')).length,1)
+  if(!win&&!before.packs.length){console.log('PASS (core only): no macOS engine packs to import. Data: '+data);process.exitCode=0}
+  else{
+  for(const id of ['office','media','pandoc','pdf-word']){
+    const pack=before.packs.find(item=>item.id===id)
+    assert.ok(pack,'缺少引擎包 '+id+'.wbpack，先运行 npm run desktop:engines')
+    const started=Date.now();await json('/api/engines/import-local',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file:pack.file})})
+    console.log(`Imported ${id} in ${((Date.now()-started)/1000).toFixed(1)}s`)
+  }
+  const after=await json('/api/engines')
+  assert.ok(after.engines.every(engine=>engine.source==='imported'),JSON.stringify(after.engines))
   const pdf=await PDFDocument.create();pdf.addPage().drawText('Desktop PDF conversion test')
   await convert('test.pdf',await pdf.save(),'pdf-docx')
   await convert('test.txt',Buffer.from('Desktop office conversion test'),'universal',{target:'docx'})
-  const capabilities=await(await fetch(url+'/api/file-tools/capabilities',{headers})).json()
-  console.log('Capabilities:',JSON.stringify(capabilities).slice(0,700))
-  for(const exe of ['ffmpeg','ffprobe'])execFileSync(join(root,'engines/ffmpeg',exe+'.exe'),['-version'],{env,windowsHide:true})
-  execFileSync(join(root,'engines/python/python.exe'),['-I','-c','import pdf2docx,pymupdf; print("PDF engines OK")'],{env,windowsHide:true})
-  execFileSync(join(root,'engines/pandoc/pandoc.exe'),['--version'],{env,windowsHide:true})
-  execFileSync(join(root,'engines/libreoffice/program/soffice.com'),['--headless','--version'],{env,windowsHide:true,timeout:30000})
-  console.log('PASS: bundled Node, clean PATH, authenticated server, frontend, fresh SQLite, FFmpeg, Python PDF, Pandoc, LibreOffice. Data: '+data)
-}finally{child.kill();await new Promise(resolve=>child.once('exit',resolve))}
+  await convert('test.md',Buffer.from('# Desktop pandoc test'),'universal',{target:'html'})
+  await convert('test.srt',Buffer.from('1\n00:00:00,000 --> 00:00:01,000\nhello\n'),'universal',{target:'vtt'})
+  const capabilities=await json('/api/file-tools/capabilities')
+  assert.ok(Object.values(capabilities.engines).every(Boolean),JSON.stringify(capabilities.engines))
+  const engines=join(data,'engines')
+  for(const exe of ['ffmpeg','ffprobe'])execFileSync(join(engines,'media',exe+'.exe'),['-version'],{env,windowsHide:true})
+  execFileSync(join(engines,'pdf-word/python.exe'),['-I','-c','import pdf2docx,pymupdf; print("PDF engines OK")'],{env,windowsHide:true})
+  execFileSync(join(engines,'pandoc/pandoc.exe'),['--version'],{env,windowsHide:true})
+  execFileSync(join(engines,'office/program/soffice.com'),['--headless','--version'],{env,windowsHide:true,timeout:30000})
+  console.log('PASS: core without engines, clean PATH, authenticated server, frontend, fresh SQLite; engine packs imported: FFmpeg, Python PDF, Pandoc, LibreOffice. Data: '+data)
+  }
+}finally{if(child.exitCode===null&&child.signalCode===null){child.kill();await new Promise(resolve=>child.once("exit",resolve))}}

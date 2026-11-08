@@ -1,6 +1,6 @@
 # Windows 桌面发行
 
-桌面壳使用 Tauri 2，前端复用 Vue，随安装包携带同版本 Node 和生产依赖。后台只监听本机 38641 端口（稳定来源以保留 IndexedDB 和配置），通过每次启动生成的 HttpOnly 会话令牌限制访问；关闭应用时结束后台进程树。端口占用时启动失败，不连接已有不明服务。
+桌面壳使用 Tauri 2，前端复用 Vue，随安装包携带同版本 Node 和生产依赖。转换引擎（LibreOffice、FFmpeg、Pandoc、PDF 转 Word 的 Python）不在核心安装包内，以离线引擎包单独分发，见下文。后台只监听本机 38641 端口（稳定来源以保留 IndexedDB 和配置），通过每次启动生成的 HttpOnly 会话令牌限制访问；关闭应用时结束后台进程树。端口占用时启动失败，不连接已有不明服务。
 
 ## 构建
 
@@ -15,15 +15,38 @@ pwsh -NoProfile -File desktop/download-webview2.ps1
 pwsh -NoProfile -File desktop/prepare-archive.ps1
 npm exec tauri icon -- src-tauri/icons/icon.png
 npm exec tauri build -- --bundles nsis
+node desktop/collect-release.js
+node desktop/prepare-engines.js        # 生成离线引擎包，可只传需要的 id
 ```
+
+或一步完成：`npm run desktop:release`（引擎包 + 核心安装包）。
+
+## 离线发布目录
+
+```text
+artifacts/release/
+  个人工作台_x.y.z_x64-setup.exe   核心：Tauri + Node + 前端 + 后端
+  engines/
+    office.wbpack                  LibreOffice：Word/Excel/PPT/ODF 互转、导出 PDF
+    media.wbpack                   FFmpeg/FFprobe：音视频与字幕转换、最高画质探测与合并
+    pandoc.wbpack                  Pandoc：Markdown/HTML/EPUB/RST/LaTeX 互转
+    pdf-word.wbpack                Python + pdf2docx/PyMuPDF：PDF 转 Word、提取文字、分页图片
+```
+
+整个目录拷到 U 盘或共享目录分发，只需要的引擎可以不带。安装时，安装程序在自身旁边的 `engines` 文件夹找到引擎包就逐个询问是否安装（静默安装 `/S` 默认全装），解压到 `安装目录\payload\engines\<id>`。没装的引擎之后可在应用“设置 → 转换引擎”中导入：
+
+- 自动发现：安装包旁的 `engines` 文件夹、`安装目录\engines`、数据目录下的 `engine-packs` 文件夹，刷新即可看到并一键安装；
+- 选择文件：直接选 `.wbpack` 上传导入，解压到数据目录 `engines\<id>`，导入后立即生效，无需重启。
+
+引擎包是 7z 归档，根目录为 `manifest.json`（`format: workbench-engine`、`id`、`version`、`platform`）和引擎文件。导入时检查格式、平台和关键可执行文件，不完整的包会被拒绝。查找顺序：数据目录导入 > 安装时勾选 > 系统 PATH / Scoop。卸载应用会删除安装目录内的引擎；数据目录中导入的引擎随用户数据保留。
 
 构建资源压缩需要 Scoop 中的 7-Zip；解压程序及许可证随包提供，用户不需要安装 7-Zip。
 
-准备脚本从开发机提取 Node、生产 npm 包、Scoop 中的 FFmpeg、Pandoc、LibreOffice，以及 `.venv-pdf` 对应的完整 Python 运行时和 PDF 包。不会把虚拟环境启动器作为可移植 Python。构建机器需要这些来源；用户安装后不需要配置 PATH 或自行安装它们。
+`prepare-windows.js` 从开发机提取 Node 和后端用到的生产 npm 包；`prepare-engines.js` 从 Scoop 提取 FFmpeg、Pandoc、LibreOffice（去掉帮助文档），以及 `.venv-pdf` 对应的完整 Python 运行时和 PDF 包（去掉 Tk、测试、pip 等）。不会把虚拟环境启动器作为可移植 Python。构建机器需要这些来源；用户安装后不需要配置 PATH 或自行安装它们。
 
 Windows 安装程序内置 WebView2 离线安装器。目标 Windows 10/11 x64。联网解析、在线曲库和天气仍需要网络；没有在线平台授权或资源可用性保证。
 
-Visual C++ 可分发运行库以应用本地 DLL 方式包含于安装包，不要求目标机安装开发工具。完整引擎资源较大，安装后需预留数 GB 空间；本版本未配置发布者代码签名证书。
+Visual C++ 可分发运行库以应用本地 DLL 方式包含于安装包，不要求目标机安装开发工具。核心包不含引擎；全部引擎安装后需预留数 GB 空间；本版本未配置发布者代码签名证书。
 
 ## 数据
 
@@ -31,7 +54,7 @@ Visual C++ 可分发运行库以应用本地 DLL 方式包含于安装包，不�
 
 ## 验证
 
-`node desktop/smoke-test.js` 使用打包目录内 Node，在临时工作目录、清空开发工具 PATH 的环境验证前端、接口、访问令牌、全新数据库和外部引擎。不等于全新虚拟机安装验证；公开发行前仍需在没有开发工具、没有 WebView2 的 Windows 虚拟机执行安装及卸载测试。
+`node desktop/smoke-test.js [payload] [引擎包目录]` 使用打包目录内 Node，在临时工作目录、清空开发工具 PATH 的环境验证前端、接口、访问令牌、全新数据库；确认核心包不含引擎后，通过接口逐个导入 `artifacts/release/engines` 中的引擎包并实际执行各类转换。不等于全新虚拟机安装验证；公开发行前仍需在没有开发工具、没有 WebView2 的 Windows 虚拟机执行安装及卸载测试。
 
 播放器配置目前只保存选项；Windows/macOS 音频设备监听尚未实现。此桌面封装不改变该状态。
 

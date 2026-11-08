@@ -1,6 +1,12 @@
 import { registerParseHistory } from './lib/parse-history.js'
 import { registerNotes } from './lib/notes.js'
-import { registerTasks } from './lib/tasks.js'
+import { registerTasks, upgradeTasks } from './lib/tasks.js'
+import { registerBackup, registerSettings } from './lib/backup.js'
+import { registerEntries, upgradeEntries } from './lib/entries.js'
+import { registerCountdowns } from './lib/countdowns.js'
+import { registerSearch } from './lib/search.js'
+import { registerFeeds } from './lib/feeds.js'
+import { registerPersonal } from './lib/personal.js'
 import { registerNetease } from './lib/netease.js'
 import { registerBookmarks } from './lib/bookmarks.js'
 import { registerDownloadJobs } from './lib/download-jobs.js'
@@ -8,6 +14,7 @@ import { registerToolbox } from './lib/toolbox.js'
 import { registerLibrary } from './lib/library.js'
 import {warmNativeReveal} from './lib/native-open.js'
 import { registerFileTools } from './lib/file-tools.js'
+import { registerEngines } from './lib/engines.js'
 import Fastify from 'fastify'
 import Database from 'better-sqlite3'
 import { join } from 'node:path'
@@ -29,11 +36,14 @@ registerBookmarks(app, db)
 registerToolbox(app,db)
 registerLibrary(app,db)
 registerFileTools(app)
-db.exec('CREATE TABLE IF NOT EXISTS entries (id INTEGER PRIMARY KEY, type TEXT NOT NULL, data TEXT NOT NULL)')
-app.get('/api/entries', () => db.prepare('SELECT * FROM entries ORDER BY id DESC').all().map(x => ({ id: x.id, type: x.type, ...JSON.parse(x.data) })))
-app.post('/api/entries', (req, reply) => { const { type, ...data } = req.body; if (!['account','server','domain'].includes(type) || !data.name?.trim()) return reply.code(400).send({error:'请填写名称'}); const result = db.prepare('INSERT INTO entries (type,data) VALUES (?,?)').run(type, JSON.stringify(data)); return {id:Number(result.lastInsertRowid)} })
-app.put('/api/entries/:id', (req, reply) => { const { type, ...data } = req.body; if (!['account','server','domain'].includes(type) || !data.name?.trim()) return reply.code(400).send({error:'请填写名称'}); const result = db.prepare('UPDATE entries SET type=?,data=? WHERE id=?').run(type,JSON.stringify(data),req.params.id); return {updated:result.changes} })
-app.delete('/api/entries/:id', req => ({deleted:db.prepare('DELETE FROM entries WHERE id=?').run(req.params.id).changes}))
+registerEngines(app)
+const settings = registerSettings(db)
+registerBackup(app, db, { directory: join(dataDirectory, 'backups'), settings, afterRestore: () => { upgradeTasks(db); upgradeEntries(db) } })
+registerEntries(app, db, settings)
+registerCountdowns(app, db)
+registerSearch(app, db)
+registerFeeds(app, db)
+registerPersonal(app, db, settings)
 
 const history=registerParseHistory(app,db)
 registerDownloadJobs(app,{parseMedia,prepareMedia,platformReferer,history})

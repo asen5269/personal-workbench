@@ -34,6 +34,12 @@ export function registerNotes(app, db) {
     const items = db.prepare(`SELECT ${select} FROM notes${filter} ORDER BY created DESC,id LIMIT ? OFFSET ?`).all(...args, size, (page - 1) * size).map(n => q.full === '1' ? JSON.parse(n.data) : { ...n, pinned: !!n.pinned, coverImage: '/api/notes/' + encodeURIComponent(n.id) + '/cover' })
     return { items, total, page, count: db.prepare('SELECT count(*) AS n FROM notes').get().n, categories: db.prepare('SELECT DISTINCT category FROM notes ORDER BY category').all().map(n => n.category) }
   })
+  // 日历用：某段时间里写的笔记（只要标题和时间）
+  app.get('/api/notes/days', (req, reply) => {
+    const start = Number(req.query.start), end = Number(req.query.end)
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 100 * 86400000) return reply.code(400).send({ error: '日期范围无效' })
+    return db.prepare('SELECT id,title,category,created FROM notes WHERE created>=? AND created<? ORDER BY created LIMIT 1000').all(start, end)
+  })
   app.get('/api/notes/:id/cover', (req, reply) => {
     const data = db.prepare("SELECT json_extract(data,'$.coverImage') AS image,json_extract(data,'$.cover') AS cover FROM notes WHERE id=?").get(req.params.id)
     const match = data?.image?.match(/^data:(image\/(?:png|jpeg|webp));base64,(.+)$/s)

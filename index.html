@@ -1,10 +1,14 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>app</title>
+    <title>个人工作台</title>
+    <script>
+      // 首帧前应用已保存的主题，避免先闪一下默认配色；主题清单见 src/state/theme.js
+      try { const t = JSON.parse(localStorage.getItem('workbench-theme')); if (typeof t === 'string' && /^[a-z]+$/.test(t)) document.documentElement.dataset.theme = t } catch {}
+    </script>
   </head>
   <body>
     <div id="app"></div>

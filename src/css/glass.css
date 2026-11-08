@@ -1,0 +1,60 @@
+/*
+ * 晶透主题（iOS 毛玻璃）的版式部分；颜色在 theme.css。
+ * 性能考虑：只给侧栏、顶栏、主区域和浮层做背景模糊，卡片本身只是半透明白，
+ * 透过已经模糊过的主区域看壁纸，效果相同但不会每张卡片都重新模糊一次。
+ */
+html[data-theme^="glass"] {
+  --radius-card: 20px;
+  --card-radius: 20px;
+}
+
+/* 侧栏：更透一点的玻璃 */
+html[data-theme^="glass"] .shell > aside {
+  background: var(--color-chrome);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: var(--glass-edge), 0 10px 40px rgb(40 52 90 / .08);
+}
+
+/* 主区域与顶栏：很薄的一层底色 + 重模糊，壁纸的颜色透出来 */
+html[data-theme^="glass"].has-wallpaper :is(.workspace-content > main, .workspace-content > .workspace-header) {
+  background: color-mix(in srgb, var(--color-page) 24%, transparent);
+  -webkit-backdrop-filter: blur(30px) saturate(160%);
+  backdrop-filter: blur(30px) saturate(160%);
+  box-shadow: var(--glass-edge);
+}
+html[data-theme="glass-night"].has-wallpaper :is(.workspace-content > main, .workspace-content > .workspace-header) {
+  background: color-mix(in srgb, var(--color-page) 52%, transparent);
+}
+html[data-theme="glass-night"].has-wallpaper body::before {
+  filter: brightness(.55) saturate(1.1);
+}
+
+/* 浮层：下拉、弹出框、对话框、消息，统一成更厚一点的玻璃 */
+html[data-theme^="glass"] :is(.el-popper, .el-dialog, .el-message-box, .el-drawer, .el-notification, .el-message) {
+  --el-dialog-bg-color: var(--color-raised);
+  --el-drawer-bg-color: var(--color-raised);
+  --el-messagebox-bg-color: var(--color-raised);
+  background: var(--color-raised);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: var(--glass-edge), 0 18px 48px rgb(20 28 60 / .16);
+}
+html[data-theme^="glass"] .el-popper .el-popper__arrow::before {
+  background: var(--color-raised) !important;
+}
+html[data-theme^="glass"] .el-overlay {
+  background-color: rgb(20 24 40 / .18);
+}
+
+/* 主题选择里的晶透预览：卡片本身用不透明底，预览区垫上流光壁纸，才看得出玻璃效果 */
+.theme-option[data-theme^="glass"] {
+  --color-surface: var(--color-base);
+}
+.theme-option[data-theme^="glass"] .theme-preview {
+  --color-surface: color-mix(in srgb, var(--color-base) 58%, transparent);
+  background: var(--wp-flow);
+}
+.theme-option[data-theme="glass-night"] .theme-preview {
+  background: linear-gradient(rgb(10 12 20 / .58), rgb(10 12 20 / .58)), var(--wp-flow);
+}

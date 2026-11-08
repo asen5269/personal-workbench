@@ -3,9 +3,8 @@ import { createRouter, createWebHistory } from 'vue-router'
 export const pageRoutes = [
   ['overview', '/', '总览'],
   ['tasks', '/tasks', '待办任务'],
-  ['account', '/accounts', '账号订阅'],
-  ['server', '/servers', '服务器'],
-  ['domain', '/domains', '域名'],
+  ['calendar', '/calendar', '日历'],
+  ['info', '/info', '信息管理'],
   ['parse', '/media-parser', '自媒体解析'],
   ['notes', '/notes', '每日笔记'],
   ['music', '/music', '音乐'],
@@ -19,7 +18,12 @@ export const pageRoutes = [
 
 export const router = createRouter({
   history: createWebHistory(),
-  routes: [...pageRoutes, { path: '/:pathMatch(.*)*', redirect: '/' }],
+  routes: [
+    ...pageRoutes,
+    // 旧的账号订阅 / 服务器 / 域名页面合并进了信息管理
+    ...['/accounts', '/servers', '/domains'].map(path => ({ path, redirect: { name: 'info' } })),
+    { path: '/:pathMatch(.*)*', redirect: '/' },
+  ],
 })
 router.afterEach(to => { document.title = `${to.meta.title} · 个人工作台` })
 

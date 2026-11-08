@@ -1,11 +1,11 @@
 /* 总览页 */
 .overview-modern {
-  --ov-ink: var(--theme-ink, #263b34);
-  --ov-muted: var(--el-text-color-secondary, #6d7d76);
-  --ov-accent: var(--theme-accent, #618a6c);
-  --ov-soft: var(--theme-soft, #e2ece4);
-  --ov-well: var(--theme-bg, #f0f3f2);
-  --ov-danger: var(--el-color-danger, #cf3d4e);
+  --ov-ink: var(--color-ink);
+  --ov-muted: var(--el-text-color-secondary);
+  --ov-accent: var(--color-accent);
+  --ov-soft: var(--color-accent-soft);
+  --ov-well: var(--color-sunken);
+  --ov-danger: var(--el-color-danger);
   --ov-motion: var(--duration, 220ms);
   --ov-ease: var(--ease, cubic-bezier(.2, .7, .3, 1));
   display: flex;
@@ -37,6 +37,17 @@
   align-items: start;
 }
 
+.ov-main-grid.is-single .ov-col {
+  flex-flow: row wrap;
+  align-items: stretch;
+}
+.ov-main-grid.is-single .ov-col > * {
+  flex: 1 1 100%;
+}
+.ov-main-grid.is-single .ov-col > .ov-compact {
+  flex: 1 1 280px;
+}
+
 .ov-col {
   display: flex;
   flex-direction: column;
@@ -44,18 +55,14 @@
   min-width: 0;
 }
 
-.overview-modern .tasks-widget.app-card {
-  margin: 0;
-  padding: 20px !important;
-}
 
 /* 卡片 */
 .ov-card {
   min-width: 0;
   padding: 20px;
-  background: #fff;
-  border-radius: var(--card-radius, 14px);
-  box-shadow: var(--card-shadow, 0 2px 12px rgba(0, 0, 0, .04));
+  background: var(--color-surface);
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-shadow);
 }
 
 .ov-card-head {
@@ -65,6 +72,8 @@
   flex-wrap: wrap;
   gap: 10px 12px;
   margin-bottom: 14px;
+  /* 和带操作按钮的标题栏同高，没有按钮的卡片（如番茄专注）标题才能对齐 */
+  min-height: 36px;
 }
 
 .ov-card-title {
@@ -214,7 +223,7 @@
 .ov-note-cat {
   padding: 1px 7px;
   border-radius: 999px;
-  background: #fff;
+  background: var(--color-surface);
   font-size: 11px;
   color: var(--ov-accent);
 }
@@ -243,10 +252,10 @@
 }
 
 .ov-tab-btn.is-active {
-  background: #fff;
+  background: var(--color-surface);
   color: var(--ov-ink) !important;
   font-weight: 600;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, .08);
+  box-shadow: var(--shadow-raised);
 }
 
 .ov-collection-list {
@@ -314,7 +323,7 @@
   width: 36px;
   height: 36px;
   border-radius: 9px;
-  background: #fff;
+  background: var(--color-surface);
   color: var(--ov-accent);
 }
 
@@ -375,11 +384,11 @@
   border-radius: 10px;
 }
 
-.ov-metric-icon.account { background: #f1ecf7; color: #7b59a6; }
-.ov-metric-icon.server { background: #fdf3e7; color: #b06f22; }
-.ov-metric-icon.domain { background: #eaf2fb; color: #3b7ac4; }
-.ov-metric-icon.renewal { background: #fff; color: var(--ov-accent); }
-.has-overdue .ov-metric-icon.renewal { background: #fdebed; color: var(--ov-danger); }
+.ov-metric-icon.tone-0 { background: color-mix(in oklab, var(--decor-purple) 13%, var(--color-surface)); color: var(--decor-purple); }
+.ov-metric-icon.tone-1 { background: color-mix(in oklab, var(--decor-amber) 13%, var(--color-surface)); color: var(--decor-amber); }
+.ov-metric-icon.tone-2 { background: color-mix(in oklab, var(--decor-blue) 13%, var(--color-surface)); color: var(--decor-blue); }
+.ov-metric-icon.renewal { background: var(--color-surface); color: var(--ov-accent); }
+.has-overdue .ov-metric-icon.renewal { background: var(--color-danger-soft); color: var(--ov-danger); }
 .has-overdue .ov-metric-num { color: var(--ov-danger); }
 
 .ov-metric-data {
@@ -460,7 +469,7 @@
   padding: 8px 12px;
   border: 0;
   border-radius: 8px;
-  background: #fff;
+  background: var(--color-surface);
 }
 
 .ov-renewal-type-tag {
@@ -550,7 +559,7 @@
   margin: 8px 0 4px;
   overflow: hidden;
   border-radius: 3px;
-  background: #fff;
+  background: var(--color-surface);
 }
 
 .ov-health-bar span {
@@ -575,6 +584,20 @@
   .ov-hub-split {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* 单列时：相邻的小卡片两两并排，单独一张小卡片仍然占满一行 */
+@media (max-width: 1100px) {
+  .ov-main-grid .ov-col {
+    flex-flow: row wrap;
+    align-items: stretch;
+  }
+  .ov-main-grid .ov-col > * {
+    flex: 1 1 100%;
+  }
+  .ov-main-grid .ov-col > .ov-compact {
+    flex: 1 1 280px;
+  }
   .ov-metric-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -585,8 +608,7 @@
   .ov-col {
     gap: 16px;
   }
-  .ov-card,
-  .overview-modern .tasks-widget.app-card {
+  .ov-card {
     padding: 16px !important;
   }
   .ov-metric-capsule {
@@ -625,4 +647,67 @@
   .ov-renewal-item:active {
     transform: none;
   }
+}
+
+/* 小卡片区：一行放多张，按宽度自动 4 / 3 / 2 / 1 列，同一行等高 */
+.ov-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 20px;
+  align-items: stretch;
+}
+.ov-strip > * {
+  min-width: 0;
+}
+/* 笔记：写笔记只留图标，最多 3 条，摘要一行 */
+.ov-strip .ov-notes-write {
+  width: 32px;
+  padding: 0;
+  font-size: 0;
+}
+.ov-strip .ov-notes-list li:nth-child(n + 4) {
+  display: none;
+}
+.ov-strip .ov-note-item {
+  gap: 3px;
+  padding: 9px 12px;
+}
+.ov-strip .ov-note-snippet {
+  -webkit-line-clamp: 1;
+}
+.ov-strip .ov-note-cat {
+  display: none;
+}
+@media (max-width: 700px) {
+  .ov-strip {
+    gap: 16px;
+  }
+}
+
+/* 小卡片区的标题栏：标题和操作保持一行，操作按钮更紧凑 */
+.ov-strip .ov-card-head {
+  flex-wrap: nowrap;
+}
+.ov-strip .ov-card-title {
+  min-width: 0;
+  white-space: nowrap;
+}
+.ov-strip .ov-card-actions {
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+.ov-strip .ov-card-actions .el-button.is-text:not(.is-circle) {
+  padding: 4px 6px;
+  font-size: 13px;
+}
+.ov-strip .ov-notes-write {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+}
+.ov-strip .ov-notes-write svg {
+  margin-right: 0;
+}
+.ov-strip .ov-notes-write > span {
+  gap: 0;
 }

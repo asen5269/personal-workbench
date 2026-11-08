@@ -1,66 +1,227 @@
 # 个人工作台
 
-Windows 桌面封装使用 Tauri 2，内置 Node、转换引擎和 WebView2 离线安装程序。构建与验证见 [桌面发行说明](docs/desktop-windows.md)；构建命令为 `npm run desktop:build`，运行时验证为 `npm run desktop:test`。
+本机运行的个人效率工具集：待办、日历、笔记、信息管理、资料库、书架、音乐、自媒体解析和多格式文件转换。浏览器版只监听 `127.0.0.1`；Windows 桌面版基于 Tauri 2，可完全离线安装。
 
-目录结构：
+- [功能](#功能)
+- [技术栈](#技术栈)
+- [快速开始](#快速开始)
+- [目录结构](#目录结构)
+- [常用脚本](#常用脚本)
+- [配置与环境变量](#配置与环境变量)
+- [数据与备份](#数据与备份)
+- [外部引擎](#外部引擎)
+- [测试](#测试)
+- [桌面版构建与发布](#桌面版构建与发布)
+- [开发约定](#开发约定)
+- [相关文档](#相关文档)
 
-```text
-src/
-  css/          公共样式与页面样式
-  pages/        页面
-  components/   可复用组件
-  state/        共享状态
-  utils/        前端工具函数
-  assets/       前端静态资源
-server/
-  index.js      Fastify 后端入口
-  lib/          解析器、画质探测和媒体处理
-  data/         SQLite 数据库
-public/         图片、封面等公开资源
-tests/          自动测试与联网验证
-docs/           项目说明与设计检查记录
-artifacts/      截图、测试报告、日志和备份（不提交）
-```
+## 功能
 
-界面使用 Element Plus（中文），覆盖导航、按钮、表格、表单、日期选择、弹窗和播放器选择控件。
+| 路由 | 模块 | 说明 |
+|---|---|---|
+| `/` | 总览 | 可编辑布局的卡片：笔记、书架/资料库、档案库、工具、倒数日、天气、订阅源等 |
+| `/tasks` | 待办任务 | 快速添加、详情、提醒 |
+| `/calendar` | 日历 | 任务、到期日与费用汇总 |
+| `/info` | 信息管理 | 账号、订阅、服务器、域名等记录；密码字段可用主密码加密 |
+| `/notes` | 每日笔记 | TipTap 富文本，按日期、分类、关键字分页查询，可导出 |
+| `/library` | 资料库 | 多级文件夹、批量上传（单文件 ≤ 2GB）、常用格式本地预览 |
+| `/bookshelf` | 书架 | 电子书管理 |
+| `/music` | 音乐 | 本地曲库、网易云搜索与歌单、跨页面播放 |
+| `/media-parser` | 自媒体解析 | 抖音、小红书、B 站、快手、TikTok、YouTube、X；可选实测最高画质 |
+| `/toolbox/images` | 图片处理 | 批量压缩、缩放、格式转换（≤ 20 张，单张 ≤ 20MB） |
+| `/toolbox/files` | 文件转换 | 文档、表格、演示、图片、音视频、EPUB、数据、字幕互转；多图合并 PDF；PDF 转 Word |
+| `/toolbox/test-video` | 测试视频生成 | |
+| `/toolbox/food` | 今天吃什么 | |
 
-`/music` 提供本地音乐库、网易云在线搜索与新歌速递、歌单、标签和封面读取、跨页面播放及底部播放器。在线曲目仅保存元数据，播放需要联网；音乐授权、曲库和设置保存在当前浏览器 IndexedDB，不包含在 SQLite 备份中；详情见 [音乐播放器说明](docs/music-player.md)。蓝牙与系统自启尚未接入。
+全局支持命令面板、壁纸与毛玻璃主题、深浅色、自动备份。旧路由 `/accounts`、`/servers`、`/domains` 重定向到 `/info`。
 
-文件转换页已扩展为多引擎格式转换：自动识别源格式，只提供本机实际可用的目标，支持批量转换和独立下载。覆盖文档、表格、演示文稿、图片、音视频、EPUB、数据与字幕；多文件输出自动打包 ZIP。通用转换单文件最大 200MB，PDF 转 Word 仍限制 20MB / 100 页。引擎来源、安装、支持范围和限制见 [多格式转换说明](docs/file-conversion-engines.md)。
+## 技术栈
 
-`/toolbox/images` 提供批量图片压缩、比例缩放和格式转换，最多 20 张、单张 20MB、本批总计 200MB，统一设置后逐张处理。每张显示独立结果，失败继续处理其他图片，可重试未完成、分别下载或打包 ZIP；同名输出会自动编号，打包结果总大小限 200MB。`/toolbox/files` 提供通用转换与多图合并 A4 PDF。图片合并最多 20 张、单张 20MB、总大小不超过 80MB，可调整页面顺序。动图仅处理第一帧。通用转换中的外部引擎会使用独立临时目录并在任务结束后清理；处理结果在当前页面下载，不自动保存到资料库。
+| 层 | 选型 |
+|---|---|
+| 前端 | Vue 3、Vue Router、Vite、Element Plus（中文）、Tailwind CSS 4、TipTap、Tabler Icons |
+| 后端 | Node.js 22+、Fastify 5、better-sqlite3、sharp |
+| 媒体与转换 | youtubei.js、music-metadata、mediabunny、pdf-lib、exceljs、docx；外部引擎 LibreOffice / FFmpeg / Pandoc / Python |
+| 桌面 | Tauri 2（Rust）、NSIS 安装包、内置 WebView2 离线安装器 |
 
-资料库位于 `/library`，支持多级文件夹、批量选择及拖拽上传任意类型文件，单文件最大 2GB；上传进度按文件显示，同名文件不覆盖。支持下载、删除空文件夹及文件，文本（TXT / MD，最大 2MB）、常用图片和浏览器兼容的音视频可本地预览；Office 等其他文件下载后打开。文件元数据保存在 SQLite，文件原件保存在 `server/data/library/`，备份需同时保存数据库和该目录。
+## 快速开始
 
-每日笔记存储在同一 SQLite 数据库，按创建时间倒序，由后端执行日期、分类、搜索及分页查询。列表仅加载当前页摘要，正文在打开或导出时读取；封面图片按需加载。首次进入笔记页会自动迁移当前浏览器原有笔记，迁移可重试且不会重复导入；旧浏览器数据保留为迁移前副本，不再同步。备份笔记请保存数据库文件。自定义空分类仍保存在浏览器中。
+环境要求：Node.js ≥ 22。外部引擎按需安装，见[外部引擎](#外部引擎)。
 
-需要 Node.js 22 或更高版本。文档和媒体转换需要对应的本机引擎，见 [转换引擎安装](docs/file-conversion-engines.md)。PDF 转 Word、提取文字和分页图片需要独立 Python 环境，见 [PDF 转 Word 说明](docs/pdf-to-word-sources.md)。最高可用画质探测，以及分离音视频的合并，需要 FFprobe 和 FFmpeg 加入 PATH。
-
-```powershell
+```bash
 npm install
 npm start
 ```
 
-打开 http://127.0.0.1:5173。数据明文保存在 `server/data/workbench.db`，备份时请一并保存。应用仅监听本机地址。
+打开 <http://127.0.0.1:5173>。`npm start` 同时启动：
 
-自媒体解析由项目内的 Node.js 模块实现，识别抖音、小红书、B站、快手、TikTok、YouTube 和 X/Twitter。仅读取公开页面，不绕过登录、付费或 DRM 限制；平台改版、登录要求、地域与网络限制可能导致只返回页面信息或解析失败。YouTube 使用 npm 包 youtubei.js，其他平台读取公开页面或公开播放接口，不调用外部 skills、Python 或 yt-dlp。
+- 后端 Fastify：`127.0.0.1:3001`（`server/index.js`）
+- 前端 Vite：`127.0.0.1:5173`，`/api` 代理到 3001
 
-页面提供“标准画质”和“最高可用画质”。最高模式逐个下载候选，以 FFprobe 实测像素、视频包码率、帧率和大小排序；不会把接口声明的清晰度当作实测结果。候选不可用或达到限制时报告部分探测，不保证上传原片。音视频分离时由 FFmpeg 流复制合并，不重新编码。报告在 API 的 quality_report 字段；缓存约一小时有效。
+也可分开启动：`npm run server` 和 `npm run dev`。
 
-解析历史保存在同一 SQLite 数据库，按作品链接和画质去重，保留最近 200 条。左侧历史支持搜索、查看、删除和清空，手机端使用抽屉。素材原始链接与预览映射保存在 SQLite，服务重启后仍可使用，不再按一小时强制失效；平台链接本身失效时需要重新解析。
+## 目录结构
 
-每个候选最大 512MB，总下载预算 1GB，下载阶段总预算 180 秒；探测与合并另有进程超时。最高画质会明显增加时间和流量。标准模式不枚举下载，除非需要合并分离音视频。
+```text
+src/                    前端
+  pages/                路由页面
+  components/           组件（overview/ info/ tasks/ settings/ 按模块分组）
+  state/                共享状态（响应式 store）
+  utils/                前端工具函数
+  css/                  全局与页面样式
+server/
+  index.js              Fastify 入口，注册各模块路由
+  lib/                  业务模块，每个模块导出 registerXxx(app, db)
+  python/               PDF 转 Word / PDF 导出脚本
+  data/                 SQLite 数据库、资料库原件、备份（不提交）
+desktop/                桌面版准备脚本、后端引导、NSIS 钩子、冒烟测试
+src-tauri/              Tauri 壳（Rust）
+tests/                  node:test 测试；*-live.js 为联网验证
+docs/                   专题说明
+public/                 静态资源
+artifacts/              构建产物、截图、报告（不提交）
+```
 
-独立调用：
+后端模块与路由前缀一一对应，例如 `server/lib/notes.js` → `/api/notes`、`server/lib/engines.js` → `/api/engines`。
+
+## 常用脚本
+
+| 命令 | 作用 |
+|---|---|
+| `npm start` | 同时启动后端与前端开发服务器 |
+| `npm run dev` / `npm run server` | 只启动前端 / 只启动后端 |
+| `npm run build` | 构建前端到 `dist/` |
+| `npm test` | 运行全部离线测试 |
+| `npm run desktop:engines` | 生成离线引擎包（Windows） |
+| `npm run desktop:build` | 构建核心安装包（Windows） |
+| `npm run desktop:release` | 引擎包 + 核心安装包（Windows） |
+| `npm run desktop:mac` | 构建 macOS `.app` / `.dmg`（当前架构） |
+| `npm run desktop:test` | 桌面产物冒烟测试（Windows / macOS） |
+
+## 配置与环境变量
+
+开发模式无需任何配置。以下变量主要由桌面引导脚本设置，也可用于自定义部署或调试：
+
+| 变量 | 说明 |
+|---|---|
+| `WORKBENCH_DATA_DIR` | 数据目录，默认 `server/data` |
+| `WORKBENCH_DESKTOP` | `1` 时启用桌面模式：托管 `dist`、要求会话令牌 |
+| `WORKBENCH_PORT` | 桌面模式端口，默认 `38641` |
+| `WORKBENCH_SESSION_TOKEN` | 桌面模式会话令牌，经 `/__desktop/start?token=` 换取 HttpOnly Cookie |
+| `WORKBENCH_READY_FILE` | 后端就绪后写入监听地址的文件 |
+| `WORKBENCH_SOFFICE` / `WORKBENCH_FFMPEG` / `WORKBENCH_PANDOC` / `WORKBENCH_CALIBRE` | 指定外部引擎可执行文件 |
+| `WORKBENCH_PDF_PYTHON` | PDF 转 Word 使用的 Python，默认 `.venv-pdf` |
+| `WORKBENCH_BUNDLED_ENGINES` | 安装目录内的引擎目录 |
+| `WORKBENCH_PACK_DIRS` | 扫描离线引擎包的目录，按系统路径分隔符分隔 |
+| `WORKBENCH_7Z` | 解压引擎包用的 7z，缺省时依次尝试 PATH 中的 7z/7zz 和 tar |
+
+AI 接口（Base URL、API Key）、播放器、壁纸等在应用内“设置”中配置。
+
+## 数据与备份
+
+| 数据 | 位置 |
+|---|---|
+| 待办、笔记、信息管理、书签、倒数日、订阅源、解析历史、资料库元数据 | `<数据目录>/workbench.db`（SQLite，明文） |
+| 资料库原件 | `<数据目录>/library/` |
+| 自动备份 | `<数据目录>/backups/`，每天一次，保留 14 份 |
+| 音乐曲库与授权、部分界面偏好 | 浏览器 IndexedDB / localStorage |
+
+- 设置 → 数据备份可导出、导入和恢复；恢复前会自动另存一份当前数据。
+- 备份 **不包含** 资料库原件、书架电子书和 IndexedDB 中的音乐数据，需另外保存。
+- 信息管理的密码字段在设置主密码后加密存储，否则为明文。
+- 桌面版数据目录为 `%LOCALAPPDATA%/com.personal.workbench/`，与浏览器版互不迁移。
+
+## 外部引擎
+
+文件转换页只列出本机实际可用的目标格式，缺少引擎不影响其他功能。
+
+| 引擎 | 用途 | 开发环境安装 |
+|---|---|---|
+| LibreOffice | Word / Excel / PPT / ODF 互转、导出 PDF | Scoop 或官方安装包 |
+| FFmpeg + FFprobe | 音视频、字幕转换；最高画质探测与合并 | Scoop / Homebrew，加入 PATH |
+| Pandoc | Markdown / HTML / EPUB / RST / LaTeX 互转 | Scoop / Homebrew |
+| Python + pdf2docx | PDF 转 Word、提取文字、分页图片 | `.venv-pdf`，见 [PDF 转 Word 说明](docs/pdf-to-word-sources.md) |
+
+桌面版不内置引擎，以离线引擎包（`.wbpack`）单独分发，可在安装时勾选或在“设置 → 转换引擎”中导入，见[桌面发行说明](docs/desktop-windows.md)。
+
+### 自媒体解析
+
+由项目内 Node 模块实现，只读取公开页面，不绕过登录、付费或 DRM，不依赖 Python、yt-dlp 或外部 skills。平台改版、登录要求、地域与网络限制可能导致解析失败。
+
+- **标准画质**：直接使用接口返回的地址。
+- **最高可用画质**：逐个下载候选，用 FFprobe 实测像素、码率、帧率和大小排序；音视频分离时由 FFmpeg 流复制合并。单个候选 ≤ 512MB，总下载 ≤ 1GB / 180 秒。报告在 API 的 `quality_report` 字段。
+- 解析历史按链接与画质去重，保留最近 200 条。
+
+可独立调用：
 
 ```js
 import { parseMedia } from './server/lib/media-parser.js'
-const result = await parseMedia('抖音作品链接或分享内容')
-
-// 可选：实测最高画质，返回可播放的本机缓存路径与报告。
 import { prepareMedia } from './server/lib/media-quality.js'
 import { platformReferer } from './server/lib/platforms.js'
+
+const result = await parseMedia('作品链接或分享内容')
 const highest = await prepareMedia(result, { original: true, referer: platformReferer(result.platform) })
 ```
 
-回归测试：`node --test tests/media-parser.test.js tests/platforms.test.js tests/media-quality.test.js`。联网验证：`node tests/media-parser-live.js`、`node tests/media-original-live.js`。平台适配有结构化测试；公开链接的实时可用性不由测试保证。
+## 测试
+
+```bash
+npm test                                  # 全部离线测试
+node --test tests/engines.test.js         # 单个文件
+node tests/media-parser-live.js           # 联网验证（不进 CI，结果受平台影响）
+```
+
+- 依赖外部引擎的用例在引擎缺失时自动跳过。
+- `*-live.js` 访问真实平台，只用于手动验证适配器，不保证公开链接长期可用。
+- 桌面产物用 `npm run desktop:test` 在清空 PATH 的环境下验证。
+
+## 桌面版构建与发布
+
+仅支持在 Windows x64 上构建，需要 Rust（MSVC）、Visual Studio C++ 构建工具，以及 Scoop 中的 7-Zip、FFmpeg、Pandoc、LibreOffice。
+
+```bash
+npm run desktop:release
+```
+
+产物位于 `artifacts/release/`：
+
+```text
+个人工作台_x.y.z_x64-setup.exe   核心安装包（Tauri + Node + 前端 + 后端）
+engines/office.wbpack            LibreOffice
+engines/media.wbpack             FFmpeg / FFprobe
+engines/pandoc.wbpack            Pandoc
+engines/pdf-word.wbpack          Python + pdf2docx
+```
+
+整个目录拷贝分发即可离线安装，不需要的引擎包可以不带。后端仅监听本机端口，并用每次启动生成的会话令牌限制访问。详细步骤、目录约定和验证方法见 [docs/desktop-windows.md](docs/desktop-windows.md)。
+
+### macOS
+
+在 macOS 上需要 Xcode 命令行工具和 Rust（rustup），然后运行：
+
+```bash
+npm run desktop:mac
+```
+
+产物为 `artifacts/release/个人工作台_x.y.z_aarch64.dmg`，只包含当前机器架构的核心功能（Node 和原生模块按本机架构裁剪），不含转换引擎；macOS 引擎包尚未提供，引擎可通过 Homebrew 安装后在开发模式使用。安装包使用 ad-hoc 签名、未经公证，仅适合自用：首次打开如被拦截，在访达中右键应用选“打开”。数据目录为 `~/Library/Application Support/com.personal.workbench/`。
+
+## 开发约定
+
+- **后端模块**：一个文件一个领域，导出 `registerXxx(app, db, …)`，在 `server/index.js` 注册；路由统一以 `/api/<模块>` 开头，错误返回 `{ error: '中文提示' }`。
+- **数据库变更**：在模块内做幂等迁移（`CREATE TABLE IF NOT EXISTS`、`upgradeXxx(db)`），从备份恢复后也会执行。
+- **外部进程**：使用 `execFile` 和参数数组，设置超时和 `windowsHide`，不拼接 shell 命令。
+- **前端状态**：跨页面状态放在 `src/state/`，纯函数放在 `src/utils/` 以便测试。
+- **测试**：新增后端模块或纯函数时，在 `tests/` 下补充 `node:test` 用例；依赖外部工具的用例要能自动跳过。
+- **提交**：不提交 `server/data/`、`artifacts/`、`.venv-pdf/` 和任何个人数据。
+
+## 相关文档
+
+| 文档 | 内容 |
+|---|---|
+| [desktop-windows.md](docs/desktop-windows.md) | Windows 桌面版构建、离线引擎包与验证 |
+| [file-conversion-engines.md](docs/file-conversion-engines.md) | 多格式转换的引擎、支持范围与限制 |
+| [pdf-to-word-sources.md](docs/pdf-to-word-sources.md) | PDF 转 Word 的 Python 环境 |
+| [music-player.md](docs/music-player.md) | 音乐播放器 |
+| [netease-source.md](docs/netease-source.md)、[music-online-sources.md](docs/music-online-sources.md) | 在线曲库来源 |
+| [native-file-reveal.md](docs/native-file-reveal.md) | 在系统文件管理器中定位文件 |
+| [design-qa.md](docs/design-qa.md) | 界面设计检查记录 |

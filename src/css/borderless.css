@@ -14,25 +14,18 @@
 }
 :root body .el-table__inner-wrapper::before { display: none; }
 :root body :focus-visible {
-  outline: 2px solid var(--theme-accent);
+  outline: 2px solid var(--color-focus);
   outline-offset: 3px;
 }
-:root[data-keyboard-focus="true"] body :is(.el-input__wrapper,.el-select__wrapper):focus-within {
-  outline: 2px solid var(--theme-accent);
-  outline-offset: 2px;
-}
-:root:not([data-keyboard-focus="true"]) body :is(.el-select,.el-input-number),
-:root:not([data-keyboard-focus="true"]) body .el-select * {
+/* 输入框和选择器的聚焦（鼠标、键盘一致）统一在 input-borders.css 里画，这里不再加外框 */
+:root body :is(.el-select,.el-input-number),
+:root body .el-select * {
   outline: none !important;
-}
-:root[data-keyboard-focus="true"] body .el-select:focus-within {
-  outline: 2px solid var(--theme-accent);
-  outline-offset: 3px;
 }
 :root body .el-select__input { outline: none !important; }
 /* Keep functional checkmarks and CSS arrows visible. */
 :root body .el-slider__button {
-  background: var(--theme-accent);
+  background: var(--color-accent);
   transition: transform var(--duration) var(--ease), opacity var(--duration) var(--ease);
 }
 :root body .el-slider__button:active { transform: scale(.94); }
@@ -45,8 +38,9 @@
 :root body :is(.el-checkbox__inner::after,.el-select__caret,.el-popper__arrow::before) {
   border-color: currentColor !important;
 }
-:root body .el-checkbox__inner { background: var(--theme-soft); }
-:root body .el-checkbox__input.is-checked .el-checkbox__inner { background: var(--theme-accent); color: var(--theme-bg); }
+:root body .el-checkbox__inner { background: var(--color-accent-soft); }
+:root body .el-checkbox__input.is-checked .el-checkbox__inner { background: var(--color-accent); color: var(--color-on-accent); }
+:root body .el-checkbox__input.is-checked .el-checkbox__inner::after { border-color: var(--color-on-accent) !important; }
 :root body :is(button,[role="button"],.el-button) {
   transition: transform var(--duration) var(--ease), opacity var(--duration) var(--ease);
 }

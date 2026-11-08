@@ -7,17 +7,13 @@ html, body, #app { height:100%; overflow:hidden; }
 .workspace-content { min-height:0; overflow:hidden; }
 .workspace-header { flex-shrink:0; }
 .workspace-content>main { flex:1 1 0; min-height:0; height:auto; padding-block:var(--workspace-padding-inline); overflow:auto; overscroll-behavior:contain; }
-* { scrollbar-width:thin; scrollbar-color:var(--theme-accent,#54866b) var(--theme-soft,#edf3ed); }
+* { scrollbar-width:thin; scrollbar-color:var(--color-line) transparent; }
 *::-webkit-scrollbar { width:8px; height:8px; }
-*::-webkit-scrollbar-track { background:var(--theme-soft,#edf3ed); }
-*::-webkit-scrollbar-thumb { background:var(--theme-accent,#54866b); border:2px solid var(--theme-soft,#edf3ed); border-radius:8px; }
-*::-webkit-scrollbar-corner { background:var(--theme-soft,#edf3ed); }
-.el-scrollbar { --el-scrollbar-bg-color:var(--theme-accent,#54866b); --el-scrollbar-hover-bg-color:var(--theme-accent,#54866b); }
-@media (min-width:701px) and (max-height:850px) {
-  main:has(.overview-panel)>header { margin-bottom:24px; }
-  .overview-columns { margin-top:20px; }
-  .renewal-empty { padding-block:20px 8px; }
-}
+*::-webkit-scrollbar-track { background:transparent; }
+*::-webkit-scrollbar-thumb { background:var(--color-line); border:2px solid transparent; background-clip:padding-box; border-radius:8px; }
+*::-webkit-scrollbar-thumb:hover { background-color:var(--color-faint); }
+*::-webkit-scrollbar-corner { background:transparent; }
+.el-scrollbar { --el-scrollbar-bg-color:var(--color-faint); --el-scrollbar-hover-bg-color:var(--color-muted); }
 @media (max-width:700px) {
   :root { --workspace-padding-inline:18px; }
   .shell { display:flex; flex-direction:column; gap:12px; }

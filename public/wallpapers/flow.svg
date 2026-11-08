@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  <!-- 流光：晶透主题的默认壁纸。几团柔和的色光叠在浅色底上，适合毛玻璃卡片 -->
+  <defs>
+    <radialGradient id="a" cx="18%" cy="12%" r="62%"><stop offset="0" stop-color="#5b9dff" stop-opacity=".95"/><stop offset=".55" stop-color="#7aa9ff" stop-opacity=".35"/><stop offset="1" stop-color="#7aa9ff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="b" cx="88%" cy="18%" r="55%"><stop offset="0" stop-color="#b48cff" stop-opacity=".85"/><stop offset=".6" stop-color="#c7a8ff" stop-opacity=".28"/><stop offset="1" stop-color="#c7a8ff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="c" cx="78%" cy="92%" r="60%"><stop offset="0" stop-color="#ffb199" stop-opacity=".9"/><stop offset=".55" stop-color="#ffc9b3" stop-opacity=".3"/><stop offset="1" stop-color="#ffc9b3" stop-opacity="0"/></radialGradient>
+    <radialGradient id="d" cx="14%" cy="88%" r="55%"><stop offset="0" stop-color="#6fe0c8" stop-opacity=".8"/><stop offset=".6" stop-color="#9eeedd" stop-opacity=".25"/><stop offset="1" stop-color="#9eeedd" stop-opacity="0"/></radialGradient>
+    <radialGradient id="e" cx="52%" cy="48%" r="40%"><stop offset="0" stop-color="#ffffff" stop-opacity=".55"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
+    <linearGradient id="base" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e7eefc"/><stop offset=".5" stop-color="#f1ecfb"/><stop offset="1" stop-color="#fcefe9"/></linearGradient>
+  </defs>
+  <rect width="1600" height="1000" fill="url(#base)"/>
+  <rect width="1600" height="1000" fill="url(#a)"/>
+  <rect width="1600" height="1000" fill="url(#b)"/>
+  <rect width="1600" height="1000" fill="url(#c)"/>
+  <rect width="1600" height="1000" fill="url(#d)"/>
+  <rect width="1600" height="1000" fill="url(#e)"/>
+</svg>

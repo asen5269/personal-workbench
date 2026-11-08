@@ -5,13 +5,17 @@
   "type": "module",
   "scripts": {
     "desktop:prepare": "npm run build && node desktop/prepare-windows.js && pwsh -NoProfile -File desktop/prepare-crt.ps1 && pwsh -NoProfile -File desktop/download-webview2.ps1 && pwsh -NoProfile -File desktop/prepare-archive.ps1",
-    "desktop:build": "npm run desktop:prepare && tauri build --bundles nsis",
+    "desktop:engines": "node desktop/prepare-engines.js",
+    "desktop:build": "npm run desktop:prepare && tauri build --bundles nsis && node desktop/collect-release.js",
+    "desktop:release": "npm run desktop:engines && npm run desktop:build",
+    "desktop:mac": "npm run build && node desktop/prepare-macos.js && tauri build --bundles app,dmg && node desktop/collect-release.js",
     "desktop:test": "node desktop/smoke-test.js",
     "dev": "vite",
     "server": "node server/index.js",
     "start": "node start.js",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test tests/*.test.js"
   },
   "dependencies": {
     "@fastify/cors": "^11.3.1",
@@ -64,4 +68,3 @@
     "vite": "^8.3.5"
   }
 }
-

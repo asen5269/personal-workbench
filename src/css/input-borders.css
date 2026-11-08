@@ -1,23 +1,70 @@
-:root body :is(.el-input,.el-textarea,.el-input-number){
-  border:1px solid color-mix(in srgb,var(--theme-ink),transparent 80%)!important;
+/*
+ * 输入框统一外观：Element 的 input / textarea / input-number / select / 日期范围，以及原生 input、textarea。
+ *   静止：1px 细边 --color-field-line
+ *   聚焦：主题色细边 --color-focus-line + 3px 柔和光晕 --color-focus-halo（鼠标和键盘一致）
+ * 聚焦样式画在外层框上，里面真正的 <input> 不再画全局焦点框，避免出现方形双框。
+ * 需要「无框」内联编辑时：Element 组件加 class="is-bare"，原生 input/textarea 加 data-bare，由外层容器自己表现聚焦。
+ * 播放器倍速、音乐音质这两个紧凑选择器有自己的样式，不参与统一。
+ */
+
+/* ---------- Element：input / textarea / input-number / 单日期（真实边框） ---------- */
+:root body :is(.el-input,.el-textarea,.el-input-number):not(.is-bare){
+  border:1px solid var(--color-field-line)!important;
   border-radius:var(--radius-control);
+  transition:border-color var(--duration) var(--ease),box-shadow var(--duration) var(--ease);
 }
-:root body .el-input-number .el-input{border:0!important}
-:root body :is(.el-input,.el-textarea,.el-input-number):focus-within{
-  border-color:var(--theme-accent)!important;
+:root body :is(.el-input,.el-textarea,.el-input-number):not(.is-bare):focus-within{
+  border-color:var(--color-focus-line)!important;
+  box-shadow:0 0 0 3px var(--color-focus-halo);
   outline:none!important;
 }
-:root body :is(.el-input__wrapper,.el-input__inner,.el-textarea__inner,.el-input-number){
+:root body .el-input-number .el-input{border:0!important;box-shadow:none!important}
+
+/* ---------- Element：日期范围 ---------- */
+:root body .el-range-editor:not(.is-bare){
+  border:1px solid var(--color-field-line)!important;
+  transition:border-color var(--duration) var(--ease),box-shadow var(--duration) var(--ease)!important;
+}
+:root body .el-range-editor:not(.is-bare):is(:focus-within,.is-active){
+  border-color:var(--color-focus-line)!important;
+  box-shadow:0 0 0 3px var(--color-focus-halo)!important;
+}
+
+/* ---------- Element：select（Element 用 box-shadow 画边，这里沿用，避免尺寸变化） ---------- */
+:root body .el-select:not(.is-bare):not(.player-speed-select):not(.music-dock-quality) .el-select__wrapper{
+  box-shadow:inset 0 0 0 1px var(--color-field-line)!important;
+  transition:box-shadow var(--duration) var(--ease)!important;
+}
+:root body .el-select:not(.is-bare):not(.player-speed-select):not(.music-dock-quality) .el-select__wrapper.is-focused{
+  box-shadow:inset 0 0 0 1px var(--color-focus-line),0 0 0 3px var(--color-focus-halo)!important;
+}
+
+/* ---------- Element 内部元素：去掉自带阴影和全局焦点框 ---------- */
+:root body :is(.el-input__wrapper,.el-input__inner,.el-textarea__inner,.el-input-number,.el-range-input,.el-select__input){
   outline:none!important;
+}
+:root body :is(.el-input__wrapper:not(.el-range-editor),.el-input__inner,.el-textarea__inner,.el-input-number){
   box-shadow:none!important;
 }
 :root body .el-textarea__inner{border:0!important}
+
+/* ---------- 校验失败 ---------- */
+:root body .el-form-item.is-error :is(.el-input,.el-textarea):not(.is-bare){border-color:var(--color-danger)!important}
+:root body .el-form-item.is-error :is(.el-input,.el-textarea):not(.is-bare):focus-within{box-shadow:0 0 0 3px var(--color-danger-soft)}
+:root body .el-form-item.is-error .el-select .el-select__wrapper{box-shadow:inset 0 0 0 1px var(--color-danger)!important}
+
+/* ---------- 禁用 ---------- */
 :root body :is(.el-input,.el-textarea,.el-input-number).is-disabled{opacity:.55}
-:root body :is(input,textarea):not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=hidden]):not([class^=el-]):not([class*=" el-"]){
-  border:1px solid color-mix(in srgb,var(--theme-ink),transparent 80%)!important;
+
+/* ---------- 原生 input / textarea ---------- */
+:root body :is(input,textarea):not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=hidden]):not([type=color]):not([class^=el-]):not([class*=" el-"]):not([data-bare]){
+  border:1px solid var(--color-field-line)!important;
   border-radius:var(--radius-control);
+  transition:border-color var(--duration) var(--ease),box-shadow var(--duration) var(--ease);
 }
-:root body :is(input,textarea):not([class^=el-]):not([class*=" el-"]):focus{
-  border-color:var(--theme-accent)!important;
+:root body :is(input,textarea):not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=hidden]):not([type=color]):not([class^=el-]):not([class*=" el-"]):not([data-bare]):focus{
+  border-color:var(--color-focus-line)!important;
+  box-shadow:0 0 0 3px var(--color-focus-halo);
   outline:none!important;
 }
+:root body [data-bare]:focus-visible{outline:none}

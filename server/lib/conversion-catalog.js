@@ -4,7 +4,7 @@ import { pdfPython } from './pdf-to-word.js'
 
 export function findEngine(name) {
   const configuration={libreoffice:['WORKBENCH_SOFFICE','soffice',join('libreoffice','current','LibreOffice','program','soffice.com')],pandoc:['WORKBENCH_PANDOC','pandoc',join('pandoc','current','pandoc.exe')],ffmpeg:['WORKBENCH_FFMPEG','ffmpeg',join('ffmpeg','current','bin','ffmpeg.exe')],calibre:['WORKBENCH_CALIBRE','ebook-convert',join('calibre','current','Calibre','ebook-convert.exe')]}
-  if(name==='python')return existsSync(pdfPython)?pdfPython:null
+  if(name==='python'){const python=pdfPython();return existsSync(python)?python:null}
   const [variable,command,scoop]=configuration[name]
   const candidates=[process.env[variable],join(process.env.USERPROFILE||process.env.HOME||'', 'scoop/apps',scoop),...(process.env.PATH||'').split(delimiter).flatMap(directory=>[join(directory,command),join(directory,command+'.exe'),join(directory,command+'.com')])]
   if(name==='libreoffice')candidates.push('C:/Program Files/LibreOffice/program/soffice.com','C:/Program Files/LibreOffice/program/soffice.exe')

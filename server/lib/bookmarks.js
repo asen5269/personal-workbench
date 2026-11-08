@@ -10,10 +10,10 @@ export function registerBookmarks(app, db) {
     return { saved: true }
   })
   app.put('/api/bookmarks/:id', { bodyLimit: 3 * 1024 * 1024 }, (req, reply) => {
-    const { name, url, icon = '', color = '#5d8b78' } = req.body || {}
+    const { name, url, icon = '', color = '' } = req.body || {}
     let parsed
     try { parsed = new URL(url) } catch { return reply.code(400).send({ error: '网址无效' }) }
-    if (!['https:', 'http:'].includes(parsed.protocol) || !name?.trim() || typeof icon !== 'string' || !/^(#[a-f0-9]{6})$/i.test(color) || (icon && !/^\/site-icons\/[a-f0-9]{64}\.png$/.test(icon) && !/^https?:\/\//i.test(icon) && !/^data:image\/(png|jpeg|webp);base64,/.test(icon))) return reply.code(400).send({ error: '请检查名称、网址与图标' })
+    if (!['https:', 'http:'].includes(parsed.protocol) || !name?.trim() || typeof icon !== 'string' || !/^(#[a-f0-9]{6})?$/i.test(color) || (icon && !/^\/site-icons\/[a-f0-9]{64}\.png$/.test(icon) && !/^https?:\/\//i.test(icon) && !/^data:image\/(png|jpeg|webp);base64,/.test(icon))) return reply.code(400).send({ error: '请检查名称、网址与图标' })
     db.prepare('INSERT INTO bookmarks VALUES (?,?,?,?,?,(SELECT coalesce(max(position),-1)+1 FROM bookmarks)) ON CONFLICT(id) DO UPDATE SET name=excluded.name,url=excluded.url,icon=excluded.icon,color=excluded.color').run(req.params.id, name.trim(), parsed.href, icon, color)
     return { saved: true }
   })

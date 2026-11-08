@@ -1,0 +1,62 @@
+/* 日历页 */
+.calendar-page{--cal-task:var(--color-accent);--cal-deadline:var(--color-danger);--cal-renewal:var(--color-warning);--cal-countdown:color-mix(in oklab,var(--color-accent) 45%,var(--color-danger));--cal-note:var(--color-success);display:flex;flex-direction:column;gap:18px;color:var(--color-ink)}
+.calendar-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.calendar-heading h1{margin:0;font-size:26px;font-weight:650;letter-spacing:-.01em}
+.calendar-heading p{margin:4px 0 0;font-size:13px;color:var(--color-muted)}
+.calendar-nav{display:flex;align-items:center;gap:6px}
+.calendar-nav .el-button+.el-button{margin-left:0}
+.calendar-layout{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;align-items:start}
+.calendar-board,.calendar-side{background:var(--color-surface);border-radius:var(--card-radius,16px);box-shadow:var(--card-shadow)}
+.calendar-board{padding:14px 14px 16px}
+.calendar-legend{display:flex;flex-wrap:wrap;gap:14px;padding:2px 6px 12px;font-size:12px;color:var(--color-muted)}
+.calendar-legend span{display:inline-flex;align-items:center;gap:6px}
+.calendar-legend span::before{content:'';width:8px;height:8px;border-radius:3px;background:var(--dot)}
+.is-task{--dot:var(--cal-task)}.is-deadline{--dot:var(--cal-deadline)}.is-renewal{--dot:var(--cal-renewal)}.is-countdown{--dot:var(--cal-countdown)}.is-note{--dot:var(--cal-note)}.is-repeat{--dot:color-mix(in oklab,var(--cal-task) 45%,transparent)}
+.calendar-weekdays,.calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.calendar-weekdays span{padding:0 8px 6px;font-size:12px;color:var(--color-muted)}
+.cal-day{position:relative;display:flex;flex-direction:column;align-items:stretch;gap:3px;min-width:0;min-height:104px;padding:6px;border:0;border-radius:12px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color var(--duration) var(--ease)}
+.cal-day.is-weekend:not(.is-selected){background:color-mix(in oklab,var(--color-sunken) 55%,transparent)}
+.cal-day.is-other{opacity:.45}
+.cal-day.is-selected{background:var(--color-accent-soft);box-shadow:inset 0 0 0 1.5px var(--color-accent)}
+.cal-day:focus-visible{outline:2px solid var(--color-focus);outline-offset:1px}
+.cal-date{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+.cal-day.is-today .cal-date{background:var(--color-accent);color:var(--color-on-accent)}
+.cal-events{display:flex;flex-direction:column;gap:2px;min-width:0}
+.cal-chip{display:block;padding:1px 6px;border-radius:5px;font-size:11px;line-height:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:color-mix(in oklab,var(--dot) 14%,var(--color-surface));color:color-mix(in oklab,var(--dot) 70%,var(--color-ink));box-shadow:inset 2px 0 0 var(--dot)}
+.cal-chip.is-done{opacity:.55;text-decoration:line-through}
+.cal-chip.is-repeat,.cal-chip.is-projected{background:transparent;box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--dot) 40%,transparent)}
+.cal-more{padding:0 6px;font-size:11px;color:var(--color-muted)}
+.cal-dots{display:none;gap:3px;justify-content:center}
+.cal-dots i{width:5px;height:5px;border-radius:50%;background:var(--dot)}
+@media(hover:hover){.cal-day:not(.is-selected):hover{background:var(--color-sunken)}}
+
+.calendar-side{position:sticky;top:16px;display:flex;flex-direction:column;gap:14px;padding:18px;max-height:calc(100vh - 32px);overflow:auto}
+.calendar-side-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.calendar-side-head h2{margin:0;font-size:16px;font-weight:600}
+.calendar-side-head .el-button svg{margin-right:3px}
+.cal-section{display:flex;flex-direction:column;gap:4px}
+.cal-section h3{display:flex;align-items:center;gap:6px;margin:4px 0 2px;font-size:12px;font-weight:600;color:var(--color-muted)}
+.cal-row{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:40px;padding:6px 10px;border:0;border-radius:10px;background:var(--color-sunken);color:inherit;font:inherit;text-align:left;cursor:pointer;transition:transform var(--duration) var(--ease)}
+.cal-row:active{transform:scale(.99)}
+.cal-row.is-muted{background:transparent;box-shadow:inset 0 0 0 1px var(--color-line-soft);color:var(--color-muted)}
+.cal-row-title{display:flex;flex-direction:column;min-width:0;font-size:13px}
+.cal-row-title small{font-size:11px;color:var(--color-muted)}
+.cal-row-meta{flex-shrink:0;font-size:12px;color:var(--color-muted);font-variant-numeric:tabular-nums}
+.cal-row:focus-visible{outline:2px solid var(--color-focus);outline-offset:1px}
+.cal-empty{display:flex;align-items:center;justify-content:center;gap:6px;margin:12px 0 4px;font-size:13px;color:var(--color-muted)}
+
+@media(max-width:1100px){.calendar-layout{grid-template-columns:1fr}.calendar-side{position:static;max-height:none}}
+@media(max-width:640px){.cal-day{min-height:54px;align-items:center;padding:4px 2px}.cal-events{display:none}.cal-dots{display:flex}.calendar-weekdays span{padding:0 0 6px;text-align:center}.calendar-board{padding:10px 8px 12px}.calendar-legend{gap:10px;padding:2px 4px 10px}}
+@media(prefers-reduced-motion:reduce){.cal-day,.cal-row{transition:none}}
+
+/* 倒数日编辑 */
+.countdown-presets{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.countdown-presets button{padding:3px 10px;border:0;border-radius:999px;background:var(--color-sunken);color:var(--color-muted);font:inherit;font-size:12px;cursor:pointer}
+@media(hover:hover){.countdown-presets button:hover{color:var(--color-accent)}}
+.countdown-form-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.countdown-form-row .el-date-editor.el-input{width:100%}
+.countdown-switches{display:flex;gap:20px;margin:-4px 0 14px;font-size:13px}
+.countdown-switches label{display:inline-flex;align-items:center;gap:8px;cursor:pointer}
+.countdown-preview{margin:0 0 12px;padding:12px 14px;border-radius:var(--radius-control);background:var(--color-accent-soft);color:var(--color-accent-strong);font-size:13px}
+.countdown-preview strong{font-size:20px;margin:0 2px}
+.countdown-delete{float:left}

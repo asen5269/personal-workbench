@@ -1,0 +1,390 @@
+/*
+ * 主题色系统（唯一来源）
+ *
+ * 1. 每个主题只声明「种子色」：强调色、页面底色、卡片色、文字色、侧栏色，以及深浅模式。
+ * 2. 共享块用 color-mix 从种子推导出全部语义色（文字层级、线条、填充、按钮、侧栏、状态）。
+ * 3. Element Plus 变量统一映射到语义色，组件样式只使用 --color-* 语义色，不写死颜色。
+ * 4. 主题由 <html data-theme="…"> 切换；任意元素加 data-theme 也会得到该主题的整套变量
+ *    （主题选择弹窗的预览卡片就是这样渲染的）。
+ *
+ * 新增主题：复制一个种子块，改 id 与种子色，再在 src/state/theme.js 的 themes 里登记名称。
+ */
+
+/* ---------- 种子色 ---------- */
+/* 默认值写在每个主题节点上，避免预览卡片从外层主题继承到不属于自己的种子 */
+:root,
+[data-theme] {
+  --seed-surface: #fff;
+  --seed-chrome: var(--seed-page);
+  --seed-on-accent: #fff;
+}
+
+:root,
+[data-theme="green"] {
+  --seed-accent: #1f9d5c;
+  --seed-page: #ecf8f0;
+  --seed-ink: #1b3a2a;
+  --weather-art-filter: hue-rotate(-75deg) saturate(.9);
+  --video-art-filter: hue-rotate(170deg);
+}
+
+[data-theme="red"] {
+  --seed-accent: #b0283f;
+  --seed-page: #f8f3f1;
+  --seed-ink: #431c24;
+  --weather-art-filter: hue-rotate(150deg) saturate(.5);
+  --video-art-filter: hue-rotate(20deg) saturate(1.3);
+}
+
+[data-theme="pink"] {
+  --seed-accent: #a14d71;
+  --seed-page: #fbf2f6;
+  --seed-ink: #563747;
+  --weather-art-filter: hue-rotate(115deg) saturate(.55);
+  --video-art-filter: none;
+}
+
+[data-theme="blue"] {
+  --seed-accent: #42709f;
+  --seed-page: #eff4fa;
+  --seed-ink: #2c4058;
+  --weather-art-filter: saturate(.55);
+  --video-art-filter: hue-rotate(240deg);
+}
+
+[data-theme="orange"] {
+  --seed-accent: #965c20;
+  --seed-page: #fbf5ee;
+  --seed-ink: #55412f;
+  --weather-art-filter: hue-rotate(175deg) saturate(.55);
+  --video-art-filter: hue-rotate(60deg);
+}
+
+/* 紫藤花信：淡紫底、紫藤色强调 */
+[data-theme="violet"] {
+  --seed-accent: #7559a6;
+  --seed-page: #f4f2fa;
+  --seed-ink: #352c4a;
+  --weather-art-filter: hue-rotate(40deg) saturate(.5);
+  --video-art-filter: hue-rotate(290deg);
+}
+
+/* 黑白之间：浅灰页面、白色卡片、黑色侧栏与黑色主按钮 */
+[data-theme="mono"] {
+  --seed-accent: #161616;
+  --seed-page: #f1f1f1;
+  --seed-ink: #161616;
+  --seed-chrome: #161616;
+  --weather-art-filter: grayscale(1);
+  --video-art-filter: grayscale(1);
+}
+
+/* 夜航：深色模式 */
+[data-theme="night"] {
+  color-scheme: dark;
+  --seed-accent: #7ea6dc;
+  --seed-page: #111316;
+  --seed-surface: #1a1d21;
+  --seed-ink: #e4e7eb;
+  --seed-chrome: #15181b;
+  --seed-on-accent: #0e1013;
+  --weather-art-filter: saturate(.5) brightness(.9);
+  --video-art-filter: hue-rotate(240deg) brightness(.8);
+}
+
+/* 晶透：iOS 毛玻璃卡片。强调色由 src/state/glass.js 从壁纸里取主色生成（--glass-accent），取不到时用系统蓝 */
+[data-theme="glass"] {
+  --seed-accent: var(--glass-accent, #0a7cf0);
+  --seed-page: #edf1f8;
+  --seed-ink: #1c1c1e;
+  --weather-art-filter: saturate(.8);
+  --video-art-filter: hue-rotate(240deg);
+}
+
+/* 晶透 · 夜：深色毛玻璃 */
+[data-theme="glass-night"] {
+  color-scheme: dark;
+  --seed-accent: var(--glass-accent-dark, #4da3ff);
+  --seed-page: #101219;
+  --seed-surface: #1d1f26;
+  --seed-ink: #f2f3f7;
+  --seed-chrome: #15171d;
+  --seed-on-accent: #0b0c10;
+  --weather-art-filter: saturate(.6) brightness(.9);
+  --video-art-filter: hue-rotate(240deg) brightness(.8);
+}
+
+/* ---------- 语义色（由种子推导） ---------- */
+:root,
+[data-theme] {
+  color-scheme: light;
+  --color-accent: var(--seed-accent);
+  --color-page: var(--seed-page);
+  /* --color-base 是不透明的卡片底色，所有派生色都从它算；--color-surface 是卡片实际的背景，
+     普通主题两者相同，晶透主题里 surface 是半透明的玻璃 */
+  --color-base: var(--seed-surface, #fff);
+  --color-surface: var(--color-base);
+  --color-ink: var(--seed-ink);
+  --color-on-accent: var(--seed-on-accent, #fff);
+
+  /* 文字层级：正文 / 次要 / 弱化；次要文字在卡片上对比度 ≥ 4.5:1 */
+  --color-ink-2: color-mix(in oklab, var(--color-ink) 84%, var(--color-base));
+  --color-muted: color-mix(in oklab, var(--color-ink) 76%, var(--color-base));
+  --color-faint: color-mix(in oklab, var(--color-ink) 45%, var(--color-base));
+
+  /* 线条与面 */
+  --color-line: color-mix(in oklab, var(--color-ink) 15%, var(--color-base));
+  --color-line-soft: color-mix(in oklab, var(--color-ink) 9%, var(--color-base));
+  --color-sunken: color-mix(in oklab, var(--color-page) 75%, var(--color-base));
+  --color-raised: var(--color-surface);
+  --color-glass: color-mix(in srgb, var(--color-base) 76%, transparent);
+
+  /* 强调色家族 */
+  --color-accent-strong: color-mix(in oklab, var(--color-accent) 62%, var(--color-ink));
+  --color-accent-soft: color-mix(in oklab, var(--color-accent) 14%, var(--color-base));
+  --color-accent-softer: color-mix(in oklab, var(--color-accent) 7%, var(--color-base));
+  --color-accent-line: color-mix(in oklab, var(--color-accent) 32%, var(--color-base));
+  --color-focus: var(--color-accent);
+
+  /* 输入框：静止时的细边，聚焦时的主题色细边与柔和光晕（见 input-borders.css） */
+  --color-field-line: color-mix(in oklab, var(--color-ink) 20%, transparent);
+  --color-focus-line: color-mix(in oklab, var(--color-accent) 60%, var(--color-base));
+  --color-focus-halo: color-mix(in oklab, var(--color-accent) 14%, transparent);
+
+  /* 主按钮：柔和底色 + 深色文字（黑白主题改为实心黑） */
+  --color-btn-bg: color-mix(in oklab, var(--color-accent) 18%, var(--color-base));
+  --color-btn-border: color-mix(in oklab, var(--color-accent) 30%, var(--color-base));
+  --color-btn-ink: var(--color-accent-strong);
+  --color-btn-hover: color-mix(in oklab, var(--color-accent) 12%, var(--color-base));
+  --color-btn-active: color-mix(in oklab, var(--color-accent) 26%, var(--color-base));
+
+  /* 侧栏 */
+  --color-chrome: var(--seed-chrome, var(--color-page));
+  --color-chrome-ink: var(--color-ink-2);
+  --color-chrome-muted: var(--color-muted);
+  --color-chrome-line: var(--color-line-soft);
+  --color-chrome-hover: var(--color-accent-softer);
+  --color-chrome-active: var(--color-accent-soft);
+  --color-chrome-active-ink: var(--color-accent-strong);
+  --color-chrome-mark: var(--color-accent-soft);
+
+  /* 状态色：仅用于删除、逾期、警告与成功反馈 */
+  --color-danger: #c13448;
+  --color-warning: #a8650c;
+  --color-success: #2f7d4f;
+  --color-danger-soft: color-mix(in oklab, var(--color-danger) 11%, var(--color-base));
+  --color-warning-soft: color-mix(in oklab, var(--color-warning) 12%, var(--color-base));
+  --color-success-soft: color-mix(in oklab, var(--color-success) 11%, var(--color-base));
+
+  /* 分类装饰色（文件类型、资源类别、导航图标），不随主题强调色变化 */
+  --decor-blue: #4f7fb8;
+  --decor-purple: #7c63a8;
+  --decor-amber: #a87420;
+  --decor-orange: #b0683b;
+  --decor-green: #3f8559;
+  --decor-teal: #3f8f7a;
+
+  /* 阴影 */
+  --shadow-card: 0 4px 20px color-mix(in srgb, var(--color-ink) 5%, transparent);
+  --shadow-raised: 0 1px 3px color-mix(in srgb, var(--color-ink) 10%, transparent);
+
+  /* 深色媒体容器（播放器等）在所有主题中保持深色 */
+  --color-media: #111318;
+}
+
+/* 深色主题：状态色与装饰色提亮，阴影改为黑色，浮层略亮于卡片 */
+[data-theme="night"],
+[data-theme="glass-night"] {
+  color-scheme: dark;
+  --color-muted: color-mix(in oklab, var(--color-ink) 64%, var(--color-base));
+  --color-sunken: color-mix(in oklab, var(--color-page) 55%, var(--color-base));
+  --color-raised: color-mix(in oklab, var(--color-base) 92%, var(--color-ink));
+  --color-accent-strong: color-mix(in oklab, var(--color-accent) 78%, var(--color-ink));
+  --color-accent-soft: color-mix(in oklab, var(--color-accent) 18%, var(--color-base));
+  --color-accent-softer: color-mix(in oklab, var(--color-accent) 9%, var(--color-base));
+  --color-btn-bg: color-mix(in oklab, var(--color-accent) 26%, var(--color-base));
+  --color-btn-hover: color-mix(in oklab, var(--color-accent) 34%, var(--color-base));
+  --color-btn-active: color-mix(in oklab, var(--color-accent) 20%, var(--color-base));
+  --color-chrome-hover: color-mix(in oklab, var(--color-ink) 6%, var(--color-chrome));
+  --color-field-line: color-mix(in oklab, var(--color-ink) 18%, transparent);
+  --color-focus-halo: color-mix(in oklab, var(--color-accent) 22%, transparent);
+  --color-danger: #f07a8a;
+  --color-warning: #e2a752;
+  --color-success: #6cc794;
+  --color-danger-soft: color-mix(in oklab, var(--color-danger) 16%, var(--color-base));
+  --color-warning-soft: color-mix(in oklab, var(--color-warning) 16%, var(--color-base));
+  --color-success-soft: color-mix(in oklab, var(--color-success) 16%, var(--color-base));
+  --decor-blue: #86aee0;
+  --decor-purple: #b09ad8;
+  --decor-amber: #ddb061;
+  --decor-orange: #e09a6e;
+  --decor-green: #7cc495;
+  --decor-teal: #72c3ad;
+  --shadow-card: 0 4px 20px rgb(0 0 0 / .32);
+  --shadow-raised: 0 1px 3px rgb(0 0 0 / .4);
+  --color-media: #0b0c0e;
+}
+
+/* 晶透：卡片是半透明玻璃，派生色仍从不透明的 --color-base 计算，文字不会发虚 */
+[data-theme^="glass"] {
+  --color-surface: color-mix(in srgb, var(--color-base) 58%, transparent);
+  --color-raised: color-mix(in srgb, var(--color-base) 84%, transparent);
+  --color-sunken: color-mix(in srgb, var(--color-page) 62%, transparent);
+  --color-chrome: color-mix(in srgb, var(--color-base) 46%, transparent);
+  --color-glass: color-mix(in srgb, var(--color-base) 58%, transparent);
+  --glass-filter: blur(28px) saturate(170%);
+  --glass-edge: inset 0 0 0 1px rgb(255 255 255 / .6);
+  --shadow-card: var(--glass-edge), 0 10px 32px rgb(40 52 90 / .08);
+  --shadow-raised: var(--glass-edge), 0 2px 8px rgb(40 52 90 / .1);
+}
+[data-theme="glass-night"] {
+  --color-surface: color-mix(in srgb, var(--color-base) 56%, transparent);
+  --color-sunken: color-mix(in srgb, var(--color-ink) 7%, transparent);
+  --glass-edge: inset 0 0 0 1px rgb(255 255 255 / .09);
+  --shadow-card: var(--glass-edge), 0 10px 32px rgb(0 0 0 / .32);
+  --shadow-raised: var(--glass-edge), 0 2px 8px rgb(0 0 0 / .4);
+}
+
+/* 黑白主题：主按钮实心黑，侧栏为深色，强调色家族全部走灰阶 */
+[data-theme="mono"] {
+  --color-accent-strong: var(--color-ink);
+  --color-accent-soft: #e6e6e6;
+  --color-accent-softer: #f0f0f0;
+  --color-accent-line: #cfcfcf;
+  --color-btn-bg: var(--color-ink);
+  --color-btn-border: var(--color-ink);
+  --color-btn-ink: #fff;
+  --color-btn-hover: #333;
+  --color-btn-active: #000;
+  --color-chrome-ink: #d4d4d4;
+  --color-chrome-muted: #8f8f8f;
+  --color-chrome-line: #2c2c2c;
+  --color-chrome-hover: #262626;
+  --color-chrome-active: #fff;
+  --color-chrome-active-ink: var(--color-ink);
+  --color-chrome-mark: #262626;
+  --decor-blue: var(--color-ink-2);
+  --decor-purple: var(--color-ink-2);
+  --decor-amber: var(--color-ink-2);
+  --decor-orange: var(--color-ink-2);
+  --decor-green: var(--color-ink-2);
+  --decor-teal: var(--color-ink-2);
+}
+
+/* ---------- Element Plus 映射 ---------- */
+:root,
+[data-theme] {
+  --el-color-primary: var(--color-accent);
+  --el-color-primary-light-3: color-mix(in oklab, var(--color-accent) 70%, var(--color-base));
+  --el-color-primary-light-5: color-mix(in oklab, var(--color-accent) 50%, var(--color-base));
+  --el-color-primary-light-7: color-mix(in oklab, var(--color-accent) 30%, var(--color-base));
+  --el-color-primary-light-8: color-mix(in oklab, var(--color-accent) 20%, var(--color-base));
+  --el-color-primary-light-9: color-mix(in oklab, var(--color-accent) 10%, var(--color-base));
+  --el-color-primary-dark-2: var(--color-accent-strong);
+
+  --el-color-danger: var(--color-danger);
+  --el-color-danger-light-3: color-mix(in oklab, var(--color-danger) 70%, var(--color-base));
+  --el-color-danger-light-5: color-mix(in oklab, var(--color-danger) 50%, var(--color-base));
+  --el-color-danger-light-7: color-mix(in oklab, var(--color-danger) 30%, var(--color-base));
+  --el-color-danger-light-8: color-mix(in oklab, var(--color-danger) 20%, var(--color-base));
+  --el-color-danger-light-9: var(--color-danger-soft);
+  --el-color-danger-dark-2: color-mix(in oklab, var(--color-danger) 80%, var(--color-ink));
+  --el-color-error: var(--el-color-danger);
+  --el-color-error-light-3: var(--el-color-danger-light-3);
+  --el-color-error-light-5: var(--el-color-danger-light-5);
+  --el-color-error-light-7: var(--el-color-danger-light-7);
+  --el-color-error-light-8: var(--el-color-danger-light-8);
+  --el-color-error-light-9: var(--el-color-danger-light-9);
+
+  --el-color-warning: var(--color-warning);
+  --el-color-warning-light-3: color-mix(in oklab, var(--color-warning) 70%, var(--color-base));
+  --el-color-warning-light-5: color-mix(in oklab, var(--color-warning) 50%, var(--color-base));
+  --el-color-warning-light-7: color-mix(in oklab, var(--color-warning) 30%, var(--color-base));
+  --el-color-warning-light-8: color-mix(in oklab, var(--color-warning) 20%, var(--color-base));
+  --el-color-warning-light-9: var(--color-warning-soft);
+
+  --el-color-success: var(--color-success);
+  --el-color-success-light-3: color-mix(in oklab, var(--color-success) 70%, var(--color-base));
+  --el-color-success-light-5: color-mix(in oklab, var(--color-success) 50%, var(--color-base));
+  --el-color-success-light-7: color-mix(in oklab, var(--color-success) 30%, var(--color-base));
+  --el-color-success-light-8: color-mix(in oklab, var(--color-success) 20%, var(--color-base));
+  --el-color-success-light-9: var(--color-success-soft);
+
+  --el-color-info: var(--color-muted);
+  --el-color-info-light-3: color-mix(in oklab, var(--color-muted) 70%, var(--color-base));
+  --el-color-info-light-5: color-mix(in oklab, var(--color-muted) 50%, var(--color-base));
+  --el-color-info-light-7: color-mix(in oklab, var(--color-muted) 30%, var(--color-base));
+  --el-color-info-light-8: color-mix(in oklab, var(--color-muted) 20%, var(--color-base));
+  --el-color-info-light-9: color-mix(in oklab, var(--color-muted) 10%, var(--color-base));
+
+  --el-text-color-primary: var(--color-ink);
+  --el-text-color-regular: var(--color-ink-2);
+  --el-text-color-secondary: var(--color-muted);
+  --el-text-color-placeholder: var(--color-faint);
+  --el-text-color-disabled: var(--color-faint);
+
+  --el-border-color: var(--color-line);
+  --el-border-color-light: var(--color-line);
+  --el-border-color-lighter: var(--color-line-soft);
+  --el-border-color-extra-light: var(--color-line-soft);
+  --el-border-color-dark: color-mix(in oklab, var(--color-ink) 24%, var(--color-base));
+  --el-border-color-darker: color-mix(in oklab, var(--color-ink) 32%, var(--color-base));
+  --el-border-color-hover: var(--color-faint);
+
+  --el-fill-color: color-mix(in oklab, var(--color-ink) 6%, var(--color-base));
+  --el-fill-color-light: var(--color-sunken);
+  --el-fill-color-lighter: color-mix(in oklab, var(--color-ink) 3%, var(--color-base));
+  --el-fill-color-extra-light: color-mix(in oklab, var(--color-ink) 2%, var(--color-base));
+  --el-fill-color-dark: color-mix(in oklab, var(--color-ink) 9%, var(--color-base));
+  --el-fill-color-darker: color-mix(in oklab, var(--color-ink) 12%, var(--color-base));
+  --el-fill-color-blank: var(--color-surface);
+
+  --el-bg-color: var(--color-surface);
+  --el-bg-color-page: var(--color-page);
+  --el-bg-color-overlay: var(--color-raised);
+  --el-mask-color: color-mix(in srgb, var(--color-base) 88%, transparent);
+  --el-mask-color-extra-light: color-mix(in srgb, var(--color-base) 30%, transparent);
+  --el-overlay-color-lighter: rgb(0 0 0 / .4);
+}
+
+/* 空状态插画的灰阶是在 .el-empty 上写死的，需单独映射，否则夜航下是一块刺眼的白 */
+.el-empty {
+  --el-empty-fill-color-0: var(--color-surface);
+  --el-empty-fill-color-1: color-mix(in oklab, var(--color-ink) 2%, var(--color-base));
+  --el-empty-fill-color-2: color-mix(in oklab, var(--color-ink) 4%, var(--color-base));
+  --el-empty-fill-color-3: color-mix(in oklab, var(--color-ink) 5%, var(--color-base));
+  --el-empty-fill-color-4: color-mix(in oklab, var(--color-ink) 8%, var(--color-base));
+  --el-empty-fill-color-5: color-mix(in oklab, var(--color-ink) 9%, var(--color-base));
+  --el-empty-fill-color-6: color-mix(in oklab, var(--color-ink) 11%, var(--color-base));
+  --el-empty-fill-color-7: color-mix(in oklab, var(--color-ink) 12%, var(--color-base));
+  --el-empty-fill-color-8: color-mix(in oklab, var(--color-ink) 14%, var(--color-base));
+  --el-empty-fill-color-9: color-mix(in oklab, var(--color-ink) 18%, var(--color-base));
+}
+
+[data-theme="night"],
+[data-theme="glass-night"] {
+  --el-overlay-color-lighter: rgb(0 0 0 / .6);
+  --el-box-shadow: 0 12px 32px 4px rgb(0 0 0 / .36), 0 8px 20px rgb(0 0 0 / .48);
+  --el-box-shadow-light: 0 0 12px rgb(0 0 0 / .5);
+  --el-box-shadow-lighter: 0 0 6px rgb(0 0 0 / .5);
+}
+
+/* 页面基础色 */
+:root {
+  color: var(--color-ink);
+  background: var(--color-surface);
+}
+body {
+  background: var(--color-surface);
+}
+
+/* 薄荷庭院的强调色偏亮，小号文字链接与文字按钮改用深一档的强调色，保证可读 */
+:root:not([data-theme]) .el-button.is-text.el-button--primary,
+:root:not([data-theme]) .el-button.is-link.el-button--primary,
+:root:not([data-theme]) .el-link.el-link--primary,
+[data-theme="green"] .el-button.is-text.el-button--primary,
+[data-theme="green"] .el-button.is-link.el-button--primary,
+[data-theme="green"] .el-link.el-link--primary {
+  --el-button-text-color: var(--color-accent-strong);
+  --el-link-text-color: var(--color-accent-strong);
+}
