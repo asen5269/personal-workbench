@@ -132,6 +132,8 @@ async function open(item) {
 }
 onMounted(async()=>{parent.value=typeof route.query.folder==='string'?route.query.folder:'';await load();const item=items.value.find(item=>item.id===route.query.file);if(!disposed&&item)await open(item)})
 onBeforeUnmount(() => { disposed = true; activeUpload?.abort(); previewId++; loadId++;columnsId++ })
+import TranscribeDialog from '../components/TranscribeDialog.vue'
+const transcribeOpen=ref(false)
 </script>
 
 <template>
@@ -186,8 +188,9 @@ onBeforeUnmount(() => { disposed = true; activeUpload?.abort(); previewId++; loa
     <AppDialog v-model="folderOpen" title="新建文件夹" :width="440" :close-on-press-escape="!saving" :show-close="!saving"><el-form label-position="top" @submit.prevent="createFolder"><el-form-item label="文件夹名称" :error="folderError"><el-input v-model="folderName" autofocus maxlength="240" placeholder="例如：学习资料" :disabled="saving"/></el-form-item></el-form><template #footer><el-button :disabled="saving" @click="folderOpen=false">取消</el-button><el-button type="primary" :loading="saving" @click="createFolder">创建</el-button></template></AppDialog>
     <AppDialog :model-value="!!preview" :title="preview?.name || '文件预览'" :width="860" @update:model-value="preview=null;previewId++">
       <div v-if="preview" class="library-preview"><p v-if="previewLoading" role="status">正在读取…</p><el-alert v-else-if="previewError" :title="previewError" type="info" :closable="false"/><pre v-else-if="kind(preview)==='text'">{{previewText}}</pre><img v-else-if="kind(preview)==='image'" :src="contentUrl(preview)+'?preview=1'" :alt="preview.name" @error="previewError='图片无法预览，请下载查看'"/><video v-else-if="kind(preview)==='video'" :src="contentUrl(preview)+'?preview=1'" controls preload="metadata" @error="previewError='浏览器无法播放此视频，请下载查看'"/><audio v-else-if="kind(preview)==='audio'" :src="contentUrl(preview)+'?preview=1'" controls preload="metadata" @error="previewError='浏览器无法播放此音频，请下载查看'"/><div v-else class="library-preview-unavailable"><component :is="icons[kind(preview)]" :size="48"/><p>此类文件请下载后打开</p><small>{{size(preview.size)}}</small></div></div>
-      <template #footer><div v-if="preview" class="library-preview-actions"><el-button type="primary" :loading="revealingFile===preview.id" :disabled="!!revealingFile&&revealingFile!==preview.id" @click="revealLocal(preview)">打开所在文件夹</el-button><a class="library-download-link" :href="contentUrl(preview)"><IconDownload :size="17"/>下载文件</a></div></template>
+      <template #footer><div v-if="preview" class="library-preview-actions"><el-button v-if="['video','audio'].includes(kind(preview))" @click="transcribeOpen=true">转文字</el-button><el-button type="primary" :loading="revealingFile===preview.id" :disabled="!!revealingFile&&revealingFile!==preview.id" @click="revealLocal(preview)">打开所在文件夹</el-button><a class="library-download-link" :href="contentUrl(preview)"><IconDownload :size="17"/>下载文件</a></div></template>
     </AppDialog>
+    <TranscribeDialog v-model="transcribeOpen" :source="preview?{libraryId:preview.id}:null" :title="preview?.name.replace(/.[^.]+$/,'')||''"/>
   </section>
 </template>
 

@@ -1,0 +1,7 @@
+# 语音转文字引擎（asr.wbpack）的运行依赖；funasr-onnx 另以 --no-deps 安装，避开 librosa / modelscope 等用不到的大包
+numpy==1.26.4
+onnxruntime==1.23.2
+kaldi_native_fbank==1.23.0
+PyYAML==6.0.3
+jieba==0.42.1
+sentencepiece==0.2.3

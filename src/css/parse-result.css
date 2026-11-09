@@ -25,3 +25,4 @@
 @media(prefers-reduced-motion:reduce){.parsed-image-grid .parsed-image-item>a{transition:none}}
 
 .video-download-progress{display:grid;gap:16px}.video-download-progress p{margin:0;color:var(--el-text-color-secondary);font-size:13px}.video-download-progress .el-progress-bar__inner{transition:transform var(--duration) var(--ease),opacity var(--duration) var(--ease)}@media(prefers-reduced-motion:reduce){.video-download-progress .el-progress-bar__inner{animation:none!important;transition:none}}
+.parsed-video-footer>span{margin-right:auto}.parsed-video-footer .el-button+.el-dropdown{margin-left:0}

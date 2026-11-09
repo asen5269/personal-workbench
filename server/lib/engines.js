@@ -16,10 +16,12 @@ const exe = name => win ? name + '.exe' : name
 export const PLATFORM = `${process.platform}-${process.arch}`
 
 export const ENGINES = [
-  { id: 'office', name: 'Office 文档转换', vendor: 'LibreOffice', features: 'Word、Excel、PPT、ODF 互转，文档导出 PDF', env: 'WORKBENCH_SOFFICE', bin: win ? 'program/soffice.com' : 'program/soffice', lookup: 'libreoffice' },
+  { id: 'office', name: 'Office 文档转换', vendor: 'LibreOffice', features: 'Word、Excel、PPT、ODF 互转，文档导出 PDF', env: 'WORKBENCH_SOFFICE', bin: win ? 'program/soffice.com' : process.platform === 'darwin' ? 'LibreOffice.app/Contents/MacOS/soffice' : 'program/soffice', lookup: 'libreoffice' },
   { id: 'media', name: '音视频处理', vendor: 'FFmpeg', features: '音视频与字幕转换，自媒体解析的最高画质探测与音视频合并', env: 'WORKBENCH_FFMPEG', bin: exe('ffmpeg'), also: [exe('ffprobe')], onPath: true, lookup: 'ffmpeg' },
   { id: 'pandoc', name: '文档结构转换', vendor: 'Pandoc', features: 'Markdown、HTML、EPUB、RST、LaTeX 等互转', env: 'WORKBENCH_PANDOC', bin: exe('pandoc'), onPath: true, lookup: 'pandoc' },
   { id: 'pdf-word', name: 'PDF 转 Word', vendor: 'Python + pdf2docx', features: 'PDF 转 Word、PDF 提取文字、PDF 分页导出图片', env: 'WORKBENCH_PDF_PYTHON', bin: win ? 'python.exe' : 'bin/python3', lookup: 'python' },
+  // 语音转写：Python 运行时 + models/ 下的 SeACo-Paraformer、VAD、标点模型；models 目录另由 WORKBENCH_ASR_MODELS 指出
+  { id: 'asr', name: '语音转文字', vendor: 'FunASR SeACo-Paraformer（ONNX）', features: '视频、音频转文字稿和字幕，支持热词；仅普通话', env: 'WORKBENCH_ASR_PYTHON', bin: win ? 'python.exe' : 'bin/python3', also: ['models/seaco/model_quant.onnx', 'models/vad/model_quant.onnx', 'models/punc/model_quant.onnx'], dirs: { WORKBENCH_ASR_MODELS: 'models' }, lookup: 'asr' },
 ]
 const byId = Object.fromEntries(ENGINES.map(engine => [engine.id, engine]))
 const failure = (statusCode, message) => Object.assign(new Error(message), { statusCode })
@@ -54,10 +56,11 @@ export function createEngineManager({
       const found = locate(engine)
       if (found) {
         env[engine.env] = join(found.dir, engine.bin)
+        for (const [name, sub] of Object.entries(engine.dirs || {})) env[name] = join(found.dir, sub)
         managed.set(engine.id, found)
         if (engine.onPath) pathDirs.push(found.dir)
       } else {
-        if (managed.has(engine.id)) delete env[engine.env]
+        if (managed.has(engine.id)) { delete env[engine.env]; for (const name of Object.keys(engine.dirs || {})) delete env[name] }
         managed.delete(engine.id)
       }
     }
@@ -96,7 +99,8 @@ export function createEngineManager({
     const tool = sevenZipCandidates.find(path => path && existsSync(path))
     const options = { windowsHide: true, timeout: 30 * 60 * 1000, maxBuffer: 16 * 1024 * 1024 }
     if (tool) await exec(tool, ['x', archive, '-o' + target, '-y', '-bd', '-bso0', ...(only ? [only] : [])], options)
-    else await exec('tar', ['-xf', archive, '-C', target, ...(only ? [only] : [])], options)
+    // -q：只取单个文件时读到即停，不必解压整个大包（打包时 manifest.json 放在最前）
+    else await exec('tar', ['-xf', archive, '-C', target, ...(only ? ['-q', only] : [])], options)
   }
 
   // 只解出 manifest.json 来识别引擎包

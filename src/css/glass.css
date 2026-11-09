@@ -43,6 +43,14 @@ html[data-theme^="glass"] :is(.el-popper, .el-dialog, .el-message-box, .el-drawe
 html[data-theme^="glass"] .el-popper .el-popper__arrow::before {
   background: var(--color-raised) !important;
 }
+/* Element 的 tooltip 默认是 is-dark（白字配深底），底色换成玻璃后字要跟着用正文色 */
+html[data-theme^="glass"] .el-popper.is-dark {
+  color: var(--color-ink);
+  border-color: transparent;
+}
+html[data-theme^="glass"] .el-popper.is-dark .el-popper__arrow::before {
+  border-color: transparent;
+}
 html[data-theme^="glass"] .el-overlay {
   background-color: rgb(20 24 40 / .18);
 }

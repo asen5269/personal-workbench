@@ -9,6 +9,7 @@ lerna-debug.log*
 
 node_modules
 .venv-pdf/
+.venv-asr/
 __pycache__/
 workbench.db*
 server/data/*

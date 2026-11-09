@@ -62,11 +62,11 @@ function saveConfig() {
       <ElTooltip content="设置" placement="bottom" :show-after="200" :disabled="settingsOpen"><button class="header-icon-button" aria-label="设置" @click="openSettings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 3-1 3-3 1 1 3-2 2 2 2-1 3 3 1 1 3h6l1-3 3-1-1-3 2-2-2-2 1-3-3-1-1-3Z"/><circle cx="12" cy="12" r="3"/></svg></button></ElTooltip>
     </div>
   </div>
-  <AppDialog v-model="themeOpen" title="让工作台，成为你的颜色" :description="`${themes.length} 套配色，即点即换。下次打开依然保留。`" :width="620">
+  <AppDialog v-model="themeOpen" title="让工作台，成为你的颜色" :description="`${themes.length} 套配色，即点即换。下次打开依然保留。`" :width="860">
     <div class="theme-options" role="group" aria-label="主题配色">
       <AppCard tag="button" v-for="t in themes" :key="t.id" class="theme-option" :data-theme="t.id" :class="{selected:selected===t.id}" :aria-pressed="selected===t.id" @click="choose(t.id)">
         <div class="theme-preview" aria-hidden="true"><div class="preview-sidebar"><svg viewBox="0 0 24 24"><path :d="t.icon"/></svg><i/><i/><i/></div><div class="preview-content"><span/><div><i/><i/><i/></div><b/></div><span class="theme-check" v-if="selected===t.id">✓</span></div>
-        <div class="theme-option-label"><strong>{{t.name}}</strong><span class="theme-swatches" aria-hidden="true"><i class="swatch-accent"/><i class="swatch-soft"/><i class="swatch-page"/></span></div><small>{{t.note}}</small><span class="theme-selection">{{selected===t.id?'正在使用':'选择此主题'}}</span>
+        <div class="theme-option-label"><strong>{{t.name}}</strong><span class="theme-swatches" aria-hidden="true"><i class="swatch-accent"/><i class="swatch-soft"/><i class="swatch-page"/></span></div><small :title="t.note">{{t.note}}</small>
       </AppCard>
     </div>
     <template #footer><el-button type="primary" @click="themeOpen=false">完成</el-button></template>

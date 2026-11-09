@@ -2,9 +2,14 @@ import { existsSync } from 'node:fs'
 import { join, delimiter } from 'node:path'
 import { pdfPython } from './pdf-to-word.js'
 
+// 语音转写：引擎包导入后由环境变量指出；开发时用项目下的 .venv-asr 和 artifacts/asr-models
+const projectRoot=join(import.meta.dirname,'../..')
+export function asrPaths(){return {python:process.env.WORKBENCH_ASR_PYTHON||join(projectRoot,'.venv-asr',process.platform==='win32'?'Scripts/python.exe':'bin/python'),models:process.env.WORKBENCH_ASR_MODELS||join(projectRoot,'artifacts/asr-models')}}
+
 export function findEngine(name) {
   const configuration={libreoffice:['WORKBENCH_SOFFICE','soffice',join('libreoffice','current','LibreOffice','program','soffice.com')],pandoc:['WORKBENCH_PANDOC','pandoc',join('pandoc','current','pandoc.exe')],ffmpeg:['WORKBENCH_FFMPEG','ffmpeg',join('ffmpeg','current','bin','ffmpeg.exe')],calibre:['WORKBENCH_CALIBRE','ebook-convert',join('calibre','current','Calibre','ebook-convert.exe')]}
   if(name==='python'){const python=pdfPython();return existsSync(python)?python:null}
+  if(name==='asr'){const {python,models}=asrPaths();return existsSync(python)&&existsSync(join(models,'seaco','model_quant.onnx'))?python:null}
   const [variable,command,scoop]=configuration[name]
   const candidates=[process.env[variable],join(process.env.USERPROFILE||process.env.HOME||'', 'scoop/apps',scoop),...(process.env.PATH||'').split(delimiter).flatMap(directory=>[join(directory,command),join(directory,command+'.exe'),join(directory,command+'.com')])]
   if(name==='libreoffice')candidates.push('C:/Program Files/LibreOffice/program/soffice.com','C:/Program Files/LibreOffice/program/soffice.exe')

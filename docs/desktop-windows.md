@@ -1,6 +1,6 @@
 # Windows 桌面发行
 
-桌面壳使用 Tauri 2，前端复用 Vue，随安装包携带同版本 Node 和生产依赖。转换引擎（LibreOffice、FFmpeg、Pandoc、PDF 转 Word 的 Python）不在核心安装包内，以离线引擎包单独分发，见下文。后台只监听本机 38641 端口（稳定来源以保留 IndexedDB 和配置），通过每次启动生成的 HttpOnly 会话令牌限制访问；关闭应用时结束后台进程树。端口占用时启动失败，不连接已有不明服务。
+桌面壳使用 Tauri 2，前端复用 Vue，随安装包携带同版本 Node 和生产依赖。转换引擎（LibreOffice、FFmpeg、Pandoc、PDF 转 Word 的 Python、语音转文字）不在核心安装包内，以离线引擎包单独分发，见下文。后台只监听本机 38641 端口（稳定来源以保留 IndexedDB 和配置），通过每次启动生成的 HttpOnly 会话令牌限制访问；关闭应用时结束后台进程树。端口占用时启动失败，不连接已有不明服务。
 
 ## 构建
 
@@ -31,6 +31,7 @@ artifacts/release/
     media.wbpack                   FFmpeg/FFprobe：音视频与字幕转换、最高画质探测与合并
     pandoc.wbpack                  Pandoc：Markdown/HTML/EPUB/RST/LaTeX 互转
     pdf-word.wbpack                Python + pdf2docx/PyMuPDF：PDF 转 Word、提取文字、分页图片
+    asr.wbpack                     语音转文字：Python + ONNX Runtime + SeACo-Paraformer 模型（约 640MB，需同时装 media）
 ```
 
 整个目录拷到 U 盘或共享目录分发，只需要的引擎可以不带。安装时，安装程序在自身旁边的 `engines` 文件夹找到引擎包就逐个询问是否安装（静默安装 `/S` 默认全装），解压到 `安装目录\payload\engines\<id>`。没装的引擎之后可在应用“设置 → 转换引擎”中导入：

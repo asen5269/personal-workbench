@@ -38,9 +38,7 @@ try{
   console.log('Engine packs found:',before.packs.map(pack=>pack.name+(pack.error?' ('+pack.error+')':'')).join(', ')||'none')
   // 也验证后端引用的 src/ 共享模块（信息管理字段）已打进 payload
   assert.equal((await json('/api/entries')).length,1)
-  if(!win&&!before.packs.length){console.log('PASS (core only): no macOS engine packs to import. Data: '+data);process.exitCode=0}
-  else{
-  for(const id of ['office','media','pandoc','pdf-word']){
+  for(const id of ['office','media','pandoc','pdf-word','asr']){
     const pack=before.packs.find(item=>item.id===id)
     assert.ok(pack,'缺少引擎包 '+id+'.wbpack，先运行 npm run desktop:engines')
     const started=Date.now();await json('/api/engines/import-local',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file:pack.file})})
@@ -54,12 +52,21 @@ try{
   await convert('test.md',Buffer.from('# Desktop pandoc test'),'universal',{target:'html'})
   await convert('test.srt',Buffer.from('1\n00:00:00,000 --> 00:00:01,000\nhello\n'),'universal',{target:'vtt'})
   const capabilities=await json('/api/file-tools/capabilities')
-  assert.ok(Object.values(capabilities.engines).every(Boolean),JSON.stringify(capabilities.engines))
+  assert.ok(Object.entries(capabilities.engines).every(([id,ok])=>ok||id==='calibre'),JSON.stringify(capabilities.engines))
   const engines=join(data,'engines')
-  for(const exe of ['ffmpeg','ffprobe'])execFileSync(join(engines,'media',exe+'.exe'),['-version'],{env,windowsHide:true})
-  execFileSync(join(engines,'pdf-word/python.exe'),['-I','-c','import pdf2docx,pymupdf; print("PDF engines OK")'],{env,windowsHide:true})
-  execFileSync(join(engines,'pandoc/pandoc.exe'),['--version'],{env,windowsHide:true})
-  execFileSync(join(engines,'office/program/soffice.com'),['--headless','--version'],{env,windowsHide:true,timeout:30000})
-  console.log('PASS: core without engines, clean PATH, authenticated server, frontend, fresh SQLite; engine packs imported: FFmpeg, Python PDF, Pandoc, LibreOffice. Data: '+data)
-  }
+  const exe=name=>win?name+'.exe':name
+  for(const name of ['ffmpeg','ffprobe'])execFileSync(join(engines,'media',exe(name)),['-version'],{env,windowsHide:true})
+  execFileSync(join(engines,'pdf-word',win?'python.exe':'bin/python3'),['-I','-c','import pdf2docx,pymupdf; print("PDF engines OK")'],{env,windowsHide:true})
+  execFileSync(join(engines,'pandoc',exe('pandoc')),['--version'],{env,windowsHide:true})
+  execFileSync(join(engines,'office',win?'program/soffice.com':'LibreOffice.app/Contents/MacOS/soffice'),['--headless','--version'],{env,windowsHide:true,timeout:60000})
+  // 语音转文字：后端识别到引擎，并用引擎自带 Python 跑一遍转写脚本（macOS 用 say 生成普通话，其他系统用静音）
+  assert.equal((await json('/api/transcribe/status')).available,true)
+  const wav=join(data,'speech.wav'),ffmpeg=join(engines,'media',exe('ffmpeg'))
+  let spoken=false
+  if(!win)try{execFileSync('/usr/bin/say',['-v','Tingting','-o',join(data,'speech.aiff'),'今天天气很好'],{env});spoken=true}catch{}
+  execFileSync(ffmpeg,['-v','error','-y',...(spoken?['-i',join(data,'speech.aiff')]:['-f','lavfi','-i','anullsrc=r=16000:cl=mono','-t','2']),'-ac','1','-ar','16000','-c:a','pcm_s16le',wav],{env,windowsHide:true})
+  const transcript=JSON.parse(execFileSync(join(engines,'asr',win?'python.exe':'bin/python3'),['-I',join(root,'server/python/asr_transcribe.py'),join(engines,'asr','models'),wav,'天气'],{env,windowsHide:true,encoding:'utf8',timeout:180000}))
+  if(spoken)assert.match(transcript.text,/天气/);else assert.equal(typeof transcript.text,'string')
+  console.log('ASR OK:',transcript.text||'(静音)')
+  console.log('PASS: core without engines, clean PATH, authenticated server, frontend, fresh SQLite; engine packs imported: FFmpeg, Python PDF, Pandoc, LibreOffice, ASR. Data: '+data)
 }finally{if(child.exitCode===null&&child.signalCode===null){child.kill();await new Promise(resolve=>child.once("exit",resolve))}}

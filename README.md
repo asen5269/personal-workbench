@@ -92,7 +92,7 @@ artifacts/              构建产物、截图、报告（不提交）
 | `npm run dev` / `npm run server` | 只启动前端 / 只启动后端 |
 | `npm run build` | 构建前端到 `dist/` |
 | `npm test` | 运行全部离线测试 |
-| `npm run desktop:engines` | 生成离线引擎包（Windows） |
+| `npm run desktop:engines` | 生成离线引擎包（Windows / macOS） |
 | `npm run desktop:build` | 构建核心安装包（Windows） |
 | `npm run desktop:release` | 引擎包 + 核心安装包（Windows） |
 | `npm run desktop:mac` | 构建 macOS `.app` / `.dmg`（当前架构） |
@@ -111,6 +111,7 @@ artifacts/              构建产物、截图、报告（不提交）
 | `WORKBENCH_READY_FILE` | 后端就绪后写入监听地址的文件 |
 | `WORKBENCH_SOFFICE` / `WORKBENCH_FFMPEG` / `WORKBENCH_PANDOC` / `WORKBENCH_CALIBRE` | 指定外部引擎可执行文件 |
 | `WORKBENCH_PDF_PYTHON` | PDF 转 Word 使用的 Python，默认 `.venv-pdf` |
+| `WORKBENCH_ASR_PYTHON` / `WORKBENCH_ASR_MODELS` | 语音转文字的 Python 与模型目录，默认 `.venv-asr`、`artifacts/asr-models` |
 | `WORKBENCH_BUNDLED_ENGINES` | 安装目录内的引擎目录 |
 | `WORKBENCH_PACK_DIRS` | 扫描离线引擎包的目录，按系统路径分隔符分隔 |
 | `WORKBENCH_7Z` | 解压引擎包用的 7z，缺省时依次尝试 PATH 中的 7z/7zz 和 tar |
@@ -141,8 +142,28 @@ AI 接口（Base URL、API Key）、播放器、壁纸等在应用内“设置�
 | FFmpeg + FFprobe | 音视频、字幕转换；最高画质探测与合并 | Scoop / Homebrew，加入 PATH |
 | Pandoc | Markdown / HTML / EPUB / RST / LaTeX 互转 | Scoop / Homebrew |
 | Python + pdf2docx | PDF 转 Word、提取文字、分页图片 | `.venv-pdf`，见 [PDF 转 Word 说明](docs/pdf-to-word-sources.md) |
+| FunASR SeACo-Paraformer（ONNX） | 视频/音频转文字稿和 SRT 字幕，支持热词；仅普通话 | `.venv-asr` + `artifacts/asr-models`，见下文“语音转文字” |
 
 桌面版不内置引擎，以离线引擎包（`.wbpack`）单独分发，可在安装时勾选或在“设置 → 转换引擎”中导入，见[桌面发行说明](docs/desktop-windows.md)。
+
+### 语音转文字
+
+解析结果的视频和资料库里的音视频都有“转文字”：FFmpeg 抽出 16kHz 单声道音频，`server/python/asr_transcribe.py` 在本机识别，输出带时间的字幕行，可复制、下载 SRT/TXT 或存为每日笔记。
+
+- 模型：SeACo-Paraformer（支持热词，默认取标题里的 #话题 和书名号）+ FSMN 语音检测 + CT 标点，均为 ONNX 量化版，共约 640MB，CPU 即可，6 分钟视频约 10–20 秒。
+- 切分用 FSMN 的逐帧分数自行在 ≥800ms 停顿处断开（funasr-onnx 自带的后处理在背景音乐下只会按时长硬切），超过 60 秒的段在最长停顿处再切。
+- 长时间却字很少的段（多为背景音乐、音效被识别成字）标记为 `sparse`，界面标黄提示。
+- 同一时间只跑一个转写；任务结果保存在内存，一小时后清除。
+
+本地开发：
+
+```bash
+python3.12 -m venv .venv-asr
+.venv-asr/bin/python -m pip install -r server/python/requirements-asr.lock.txt
+.venv-asr/bin/python -m pip install --no-deps funasr-onnx==0.4.9
+```
+
+模型放在 `artifacts/asr-models/{seaco,vad,punc}`，每个目录含 `model_quant.onnx`、`config.yaml` 等（seaco 另含 `model_eb_quant.onnx`）。
 
 ### 自媒体解析
 
@@ -191,6 +212,7 @@ engines/office.wbpack            LibreOffice
 engines/media.wbpack             FFmpeg / FFprobe
 engines/pandoc.wbpack            Pandoc
 engines/pdf-word.wbpack          Python + pdf2docx
+engines/asr.wbpack               语音转文字（Python + ONNX Runtime + 模型）
 ```
 
 整个目录拷贝分发即可离线安装，不需要的引擎包可以不带。后端仅监听本机端口，并用每次启动生成的会话令牌限制访问。详细步骤、目录约定和验证方法见 [docs/desktop-windows.md](docs/desktop-windows.md)。
@@ -203,7 +225,22 @@ engines/pdf-word.wbpack          Python + pdf2docx
 npm run desktop:mac
 ```
 
-产物为 `artifacts/release/个人工作台_x.y.z_aarch64.dmg`，只包含当前机器架构的核心功能（Node 和原生模块按本机架构裁剪），不含转换引擎；macOS 引擎包尚未提供，引擎可通过 Homebrew 安装后在开发模式使用。安装包使用 ad-hoc 签名、未经公证，仅适合自用：首次打开如被拦截，在访达中右键应用选“打开”。数据目录为 `~/Library/Application Support/com.personal.workbench/`。
+产物为 `artifacts/release/个人工作台_x.y.z_aarch64.dmg`，只包含当前机器架构的核心功能（Node 和原生模块按本机架构裁剪），不含转换引擎。
+
+macOS 引擎包由同一个脚本生成，来源是官方安装包和 Homebrew：
+
+```bash
+brew install ffmpeg dylibbundler
+# 下载到 artifacts/engine-sources/：
+#   LibreOffice_<版本>_MacOS_aarch64.dmg                    download.documentfoundation.org
+#   pandoc-<版本>-arm64-macOS.zip                           github.com/jgm/pandoc/releases
+#   cpython-<版本>-aarch64-apple-darwin-install_only.tar.gz github.com/astral-sh/python-build-standalone/releases
+npm run desktop:engines
+```
+
+macOS 引擎包为 tar.xz 归档，保留 LibreOffice 的官方签名。FFmpeg 依赖的 Homebrew 动态库会被复制进包内，并改为相对路径加载；PDF 依赖按 `server/python/requirements-pdf.lock.txt` 安装。安装后在“设置 → 转换引擎”中导入，`npm run desktop:test` 会验证完整流程。
+
+安装包使用 ad-hoc 签名、未经公证，仅适合自用：首次打开如被拦截，在访达中右键应用选“打开”。数据目录为 `~/Library/Application Support/com.personal.workbench/`。
 
 ## 开发约定
 
