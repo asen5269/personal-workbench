@@ -5,6 +5,7 @@ import { countdownStore, loadCountdowns } from './countdowns.js'
 import { localDay, isOverdue, isToday } from '../utils/task-rules.js'
 import { daysUntil } from '../utils/renewal.js'
 import { nextDate } from '../utils/countdown.js'
+import { pushIslandNotice } from './island-notices.js'
 
 // 提醒：工作台开着时，按时提醒带时间的待办；每天第一次到「每日提醒时间」后汇总今天的待办、
 // 即将到期的资源和今天的纪念日。页面在后台且允许了系统通知时用系统通知，否则在页面右上角提示。
@@ -35,6 +36,7 @@ export async function requestSystemPermission() {
 }
 
 export function notify(title, body, onClick, { sticky = false } = {}) {
+  pushIslandNotice(title, body, onClick, { sticky, kind: 'reminder' })
   const useSystem = reminderSettings.system && notificationSupported && Notification.permission === 'granted' && document.visibilityState !== 'visible'
   if (useSystem) {
     try {

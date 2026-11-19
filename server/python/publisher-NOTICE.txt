@@ -1,0 +1,5 @@
+Publisher engine: dreammis/social-auto-upload
+https://github.com/dreammis/social-auto-upload
+Reviewed revision: 3847fff01f5434a8a32829833163cd6723cabc59
+Copyright (c) 2023 dreammis. MIT License.
+The installer preserves the upstream LICENSE in the installed source directory.

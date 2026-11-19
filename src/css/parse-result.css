@@ -26,3 +26,7 @@
 
 .video-download-progress{display:grid;gap:16px}.video-download-progress p{margin:0;color:var(--el-text-color-secondary);font-size:13px}.video-download-progress .el-progress-bar__inner{transition:transform var(--duration) var(--ease),opacity var(--duration) var(--ease)}@media(prefers-reduced-motion:reduce){.video-download-progress .el-progress-bar__inner{animation:none!important;transition:none}}
 .parsed-video-footer>span{margin-right:auto}.parsed-video-footer .el-button+.el-dropdown{margin-left:0}
+/* 视频操作行：提取音频、提取字幕、下载；放不下时换行，已提取过字幕的按钮带一个小对勾 */
+.parsed-video-footer{flex-wrap:wrap;row-gap:8px}
+.parsed-video-footer .el-button svg{margin-right:4px}
+.parsed-video-footer .el-button .parsed-extracted-mark{margin:0 0 0 6px;color:var(--color-accent)}

@@ -20,7 +20,8 @@ function include(name,from='',required=false){
   for(const dep of Object.keys(entry.dependencies||{}))include(dep,location,true)
   for(const dep of Object.keys({...entry.optionalDependencies,...entry.peerDependencies}))include(dep,location)
 }
-for(const file of files(join(root,'server')).filter(p=>p.endsWith('.js'))){
+// 只扫描打进安装包的后台代码；server/data 是开发时的数据目录（里面有第三方 JS），不能当成依赖来源
+for(const file of [join(root,'server/index.js'),...files(join(root,'server/lib'))].filter(p=>p.endsWith('.js'))){
   for(const match of readFileSync(file,'utf8').matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*)['"]([@\w./:-]+)['"]/g)){
     const name=match[1]
     if(name.startsWith('.')||name.startsWith('node:'))continue

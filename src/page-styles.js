@@ -1,0 +1,22 @@
+// 页面样式在这里统一、按固定顺序引入。
+// 页面组件按路由懒加载后，如果让各页面自己引入样式，样式会在全局覆盖样式（features.css、glass.css 等）之后才注入，
+// 同优先级的规则会反过来胜出，页面外观就变了。保持这里的顺序，就能保持与整体打包时完全一致的层叠结果。
+import './css/bookmarks.css'
+import './css/tasks.css'
+import './css/overview-fixed.css'
+import './css/overview-modern.css'
+import './css/calendar.css'
+import './css/file-tools.css'
+import './css/test-video.css'
+import './css/toolbox-base.css'
+import './css/wheel.css'
+import './css/note-editor.css'
+import './css/notes.css'
+import './css/library.css'
+import './css/library-views.css'
+import './css/bookshelf.css'
+import './css/info.css'
+import './css/parse-result.css'
+import './css/parse-history.css'
+import './css/publisher.css'
+import './css/ai-studio.css'

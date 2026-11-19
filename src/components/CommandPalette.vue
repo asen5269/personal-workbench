@@ -13,8 +13,6 @@ import { taskStore, createTask } from '../state/tasks.js'
 import { vault, lock } from '../state/vault.js'
 import { listBooks } from '../utils/bookshelf-storage.js'
 import { copySnippet } from '../utils/clipboard.js'
-import { startFocus, focus } from '../state/focus.js'
-import { focusOpen } from '../state/ui.js'
 import { parseQuickAdd, localDay } from '../utils/task-rules.js'
 import { records, newRecord, openRecord, loadRecords } from '../state/records.js'
 
@@ -34,7 +32,6 @@ const actions = computed(() => {
   const list = [
     { id: 'new-note', title: '写一篇笔记', icon: IconNotes, keywords: 'note biji 新建 笔记', run: () => go('notes', { new: '1' }) },
     { id: 'new-record', title: '新建账号密码记录', icon: IconKey, keywords: 'account password server domain 账号 密码 服务器 域名 信息 新建 添加', run: () => newRecord() },
-    { id: 'focus', title: focus.phase === 'idle' ? '开始专注（番茄钟）' : '打开番茄钟', icon: IconClock, keywords: 'focus pomodoro 番茄 专注 计时', run: () => { if (focus.phase === 'idle') startFocus(); focusOpen.value = true } },
     { id: 'wallpaper', title: '更换壁纸', icon: IconPalette, keywords: 'wallpaper 壁纸 背景', run: () => openSettings('wallpaper') },
     { id: 'backup', title: '备份与恢复数据', icon: IconDatabase, keywords: 'backup 备份 导出 恢复', run: () => openSettings('backup') },
     { id: 'engines', title: '转换引擎（导入离线引擎包）', icon: IconDatabase, keywords: 'engine 引擎 libreoffice ffmpeg pandoc pdf 转换 离线', run: () => openSettings('engines') },

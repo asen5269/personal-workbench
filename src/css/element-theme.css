@@ -5,7 +5,7 @@
   --el-menu-item-height: 44px;
   --el-transition-duration: 220ms;
 }
-.el-icon svg { fill:currentColor; stroke:none; }
+.el-icon svg:not(.tabler-icon) { fill:currentColor; stroke:none; }
 .el-button { height:36px; border-radius:var(--el-border-radius-base); font-weight:500; transition:transform var(--duration) var(--ease),opacity var(--duration) var(--ease); }
 .el-button>span { display:inline-flex; align-items:center; gap:6px; }
 .el-button+.el-button { margin-left:8px; }

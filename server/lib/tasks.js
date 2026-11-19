@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { isDay, localDay, nextOccurrence, REPEAT_RULES, LIMITS } from '../../src/utils/task-rules.js'
+import { badRequest as bad } from './http-error.js'
 
 // 待办任务 API。字段含义见 src/utils/task-rules.js 顶部说明。
 //   GET    /api/tasks                 未完成 + 最近 7 天完成的任务
@@ -12,7 +13,6 @@ import { isDay, localDay, nextOccurrence, REPEAT_RULES, LIMITS } from '../../src
 
 const VERSION = 2
 const RECENT_DONE = 7 * 86400000
-const bad = message => Object.assign(Error(message), { statusCode: 400 })
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/
 const ID = /^[\w-]{1,64}$/
 

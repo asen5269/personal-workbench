@@ -3,9 +3,9 @@
 // API Key 之类的敏感配置不同步。
 
 const KEYS = [
-  'workbench-theme', 'workbench-branding', 'workbench-note-categories', 'workbench-player-config',
+  'workbench-theme', 'workbench-branding', 'workbench-note-categories',
   'workbench-weather-location', 'workbench-overview-layout', 'workbench-reminders', 'workbench-currency-rates',
-  'workbench-wallpaper', 'workbench-search-engine', 'workbench-focus-settings',
+  'workbench-wallpaper', 'workbench-search-engine', 'workbench-island-settings', 'workbench-pet-settings',
   'bookshelf-reading', 'bookshelf-settings',
 ]
 

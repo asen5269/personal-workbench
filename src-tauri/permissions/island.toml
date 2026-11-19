@@ -1,0 +1,27 @@
+[[permission]]
+identifier = "allow-island-publish"
+commands.allow = ["island_publish"]
+
+[[permission]]
+identifier = "allow-island-ready"
+commands.allow = ["island_ready"]
+
+[[permission]]
+identifier = "allow-island-expand"
+commands.allow = ["island_expand"]
+
+[[permission]]
+identifier = "allow-island-debug"
+commands.allow = ["island_debug"]
+
+[[permission]]
+identifier = "allow-island-pointer"
+commands.allow = ["island_pointer_inside", "island_pointer"]
+
+[[permission]]
+identifier = "allow-island-trash"
+commands.allow = ["island_trash"]
+
+[[permission]]
+identifier = "allow-island-action"
+commands.allow = ["island_action"]

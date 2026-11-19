@@ -1,3 +1,13 @@
+// 早期“转文字”“稿子转写”存笔记时，把 HTML 当成纯文字存进了 content，没有写 contentHtml，
+// 笔记编辑器就把 <p>、<em> 这些标签原样显示出来。这里把这种笔记还原成：HTML 放进 contentHtml，content 存纯文字。
+const HTML_ONLY = /^<p>[\s\S]*<\/p>$/
+const decode = text => text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&amp;', '&')
+const htmlToText = html => decode(html.replace(/<\/p>\s*<p>/g, '\n').replace(/<[^>]+>/g, '')).trim()
+export function repairNote(note) {
+  if (!note || note.contentHtml || typeof note.content !== 'string' || !HTML_ONLY.test(note.content)) return note
+  return { ...note, contentHtml: note.content, content: htmlToText(note.content) }
+}
+
 export function registerNotes(app, db) {
   db.exec(`CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, title TEXT NOT NULL, category TEXT NOT NULL, content TEXT NOT NULL, created INTEGER, data TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS notes_created ON notes(created DESC, id);
@@ -6,8 +16,16 @@ export function registerNotes(app, db) {
   const clean = n => {
     if (!n || typeof n.id !== 'string' || !n.id || typeof n.title !== 'string' || !n.title.trim()) throw Object.assign(Error('笔记数据无效'), { statusCode: 400 })
     const { updated, ...note } = n
-    return { ...note, title: n.title.trim(), category: String(n.category || '工作'), content: String(n.content || ''), created: Number.isFinite(n.created) ? n.created : null }
+    return repairNote({ ...note, title: n.title.trim(), category: String(n.category || '工作'), content: String(n.content || ''), created: Number.isFinite(n.created) ? n.created : null })
   }
+  // 修复已经存进去的这类笔记（HTML 原文保留在 contentHtml 里，不丢内容）
+  const broken = db.prepare("SELECT id,data FROM notes WHERE content LIKE '<p>%' AND json_extract(data,'$.contentHtml') IS NULL").all()
+  if (broken.length) db.transaction(() => {
+    for (const { id, data } of broken) {
+      const fixed = repairNote(JSON.parse(data))
+      if (fixed.contentHtml) db.prepare('UPDATE notes SET content=?, data=? WHERE id=?').run(fixed.content, JSON.stringify(fixed), id)
+    }
+  })()
   const insert = db.prepare('INSERT INTO notes VALUES (@id,@title,@category,@content,@created,@data)')
   const row = n => ({ ...n, data: JSON.stringify(n) })
   app.post('/api/notes/import', { bodyLimit: 64 * 1024 * 1024 }, req => {

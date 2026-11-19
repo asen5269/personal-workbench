@@ -104,7 +104,7 @@ onMounted(async()=>{reading.value=saved('bookshelf-reading',{});await load();con
     </article>
    </div>
   </template>
-  <div v-else ref="reader" class="novel-reader" :class="['reader-'+preferences.background,{'has-directory':directory,'has-settings':settings}]" :style="appearance">
+  <div v-else ref="reader" class="novel-reader" :class="['reader-'+preferences.background,{'has-directory':directory}]" :style="appearance">
    <header class="reader-heading">
     <el-button text @click="backToShelf"><IconArrowLeft :size="18"/>返回</el-button>
     <div class="reader-title"><strong>{{book.title}}</strong><small>{{chapter}}</small></div>
@@ -115,15 +115,15 @@ onMounted(async()=>{reading.value=saved('bookshelf-reading',{});await load();con
     <div class="reader-paper" :class="'paper-'+preferences.texture"><article class="novel-text" tabindex="0" aria-label="小说正文" @keydown.right.prevent="turn(page+1)" @keydown.left.prevent="turn(page-1)"><template v-for="(paragraph,i) in paragraphs" :key="page+'-'+i"><h2 v-if="paragraph.heading" class="novel-chapter-title">{{paragraph.text}}</h2><p v-else>{{paragraph.text}}</p></template></article>
      <footer class="reader-pagination"><el-button text :disabled="page===0" @click="turn(page-1)">上一页</el-button><span>{{page+1}} / {{count}}</span><el-button text :disabled="page>=count-1" @click="turn(page+1)">下一页</el-button></footer>
     </div>
-    <Transition name="reader-panel"><aside v-if="settings" class="reader-settings">
+    <div class="reader-settings-track"><Transition name="reader-settings-slide"><aside v-if="settings" class="reader-settings">
      <h2>阅读设置</h2>
-     <label>字体<el-select v-model="preferences.font" :teleported="false" aria-label="阅读字体"><el-option label="宋体" value="serif"/><el-option label="黑体" value="sans"/><el-option label="楷体" value="kai"/></el-select></label>
+     <div class="reader-setting">字体<el-select v-model="preferences.font" :teleported="false" aria-label="阅读字体"><el-option label="宋体" value="serif"/><el-option label="黑体" value="sans"/><el-option label="楷体" value="kai"/></el-select></div>
      <label>字号<el-input-number v-model="preferences.size" :min="14" :max="36" :step="2" aria-label="阅读字号"/></label>
      <label>行距<el-input-number v-model="preferences.line" :min="1.4" :max="2.8" :step=".1" :precision="1" aria-label="阅读行距"/></label>
      <label>字体颜色<ElColorPicker v-model="preferences.ink" :teleported="false" :predefine="['#282828','#51483c','#405442','#465268','#703f3f']" aria-label="字体颜色"/></label>
-     <label>纸张与配色<el-select v-model="preferences.texture" :teleported="false" aria-label="纸张与配色"><el-option v-for="paper in papers" :key="paper.id" :label="paper.name" :value="paper.id"/></el-select></label>
+     <div class="reader-setting">纸张与配色<el-select v-model="preferences.texture" :teleported="false" aria-label="纸张与配色"><el-option v-for="paper in papers" :key="paper.id" :label="paper.name" :value="paper.id"/></el-select></div>
      <div class="reader-position"><span>阅读进度</span><strong>{{progress}}%</strong></div>
-    </aside></Transition>
+    </aside></Transition></div>
    </div>
   </div>
  </section>

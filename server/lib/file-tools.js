@@ -7,9 +7,9 @@ import { pdfToWord } from './pdf-to-word.js'
 import { conversionCatalog } from './conversion-catalog.js'
 import { convertUniversal } from './universal-converter.js'
 import { normalizeImage,encodeSpecialImage } from './image-formats.js'
+import { badRequest as bad } from './http-error.js'
 
 const MAX_FILE = 20 * 1024 ** 2
-const bad = message => Object.assign(new Error(message), { statusCode:400 })
 const image = buffer => sharp(buffer, { limitInputPixels:40_000_000 }).rotate()
 const stem = name => name.replace(/\.[^.]+$/, '').replace(/[\x00-\x1f\\/]/g, '_').slice(0,150) || 'converted'
 const integer = (value, fallback, min, max) => {
@@ -19,6 +19,46 @@ const integer = (value, fallback, min, max) => {
   return number
 }
 
+async function makeGif(files, fields) {
+  let width = integer(fields.width, undefined, 1, 1080)
+  let height = integer(fields.height, undefined, 1, 1080)
+  const maxEdge = width || height ? undefined : integer(fields.maxEdge, 720, 64, 1080)
+  const colors = integer(fields.colors, 128, 2, 256)
+  const delay = integer(fields.delay, 200, 50, 3000)
+  if (delay % 10) throw bad('帧间隔须为 10 毫秒的整数倍')
+  const fit = fields.fit || 'contain'
+  if (!['contain', 'cover'].includes(fit)) throw bad('请选择有效的画面适配方式')
+  const ratio = fields.ratio || 'original'
+  const sides = /^([1-9]\d?|100):([1-9]\d?|100)$/.exec(ratio)
+  if ((!width || !height) && ratio !== 'original' && !sides) throw bad('宽高比例格式为 宽:高，数值范围 1–100')
+
+  const frames = []
+  for (const file of files) {
+    const processor = image(file.buffer)
+    const metadata = await processor.metadata()
+    const { format, pages, compression, autoOrient } = metadata
+    if (!(format === 'heif' ? compression === 'av1' : ['jpeg', 'png', 'webp'].includes(format)) || pages > 1) {
+      throw bad('GIF 制作支持静态 PNG、JPEG、WebP 和 AVIF 图片')
+    }
+    if (!width || !height) {
+      const [wide, high] = sides ? sides.slice(1).map(Number) : [autoOrient.width, autoOrient.height]
+      let scale
+      if (width) scale = width / wide
+      else if (height) scale = height / high
+      else scale = Math.min(maxEdge, Math.max(autoOrient.width, autoOrient.height)) / Math.max(wide, high)
+      width ??= Math.max(1, Math.round(wide * scale))
+      height ??= Math.max(1, Math.round(high * scale))
+      if (width > 1080 || height > 1080) throw bad('按当前比例计算后超过 1080 px，请减小尺寸或同时填写宽和高')
+    }
+    frames.push(await processor.ensureAlpha().resize({
+      width, height, fit, background: { r: 0, g: 0, b: 0, alpha: 0 },
+    }).png({ compressionLevel: 1 }).toBuffer())
+  }
+  const animation = frames.length === 1 ? sharp(frames[0]) : sharp(frames, { join: { animated: true } })
+  const data = await animation.gif({ colors, dither: colors / 256, loop: 0, delay: frames.map(() => delay), keepDuplicateFrames: true }).toBuffer()
+  return { data, width, height }
+}
+
 export function registerFileTools(app) {
   app.register(async routes => {
     await routes.register(multipart, { limits:{fileSize:200*1024**2,files:20,fields:8,parts:28} })
@@ -26,9 +66,9 @@ export function registerFileTools(app) {
     routes.get('/api/file-tools/capabilities',()=>conversionCatalog())
     routes.post('/api/file-tools/convert', async (req, reply) => {
       const mode = req.query.mode
-      if (!['image','csv-xlsx','xlsx-csv','images-pdf','pdf-docx','universal'].includes(mode)) throw bad('不支持的转换方式')
+      if (!['image','gif','csv-xlsx','xlsx-csv','images-pdf','pdf-docx','universal'].includes(mode)) throw bad('不支持的转换方式')
       const files = [], fields = {}; let total = 0
-      for await (const part of req.parts()) {
+      for await (const part of req.parts(mode === 'gif' ? { limits: { fileSize: MAX_FILE } } : undefined)) {
         if (part.type === 'file') {
           const buffer = await part.toBuffer(); total += buffer.length
           if (mode==='universal' ? total>200*1024**2 : total>80*1024**2) throw bad(mode==='universal'?'单文件最大 200MB':'单次文件总大小最大 80MB')
@@ -37,13 +77,18 @@ export function registerFileTools(app) {
           files.push({name:part.filename,buffer})
         } else fields[part.fieldname] = part.value
       }
-      if (!files.length || (mode !== 'images-pdf' && files.length !== 1)) throw bad('请选择一个文件；图片转 PDF 可选择多张')
+      if (mode === 'gif' && !files.length) throw bad('请添加至少一张图片')
+      if (!files.length || (!['images-pdf','gif'].includes(mode) && files.length !== 1)) throw bad('请选择一个文件；图片转 PDF 可选择多张')
       let output, name, mime
       if(mode==='universal') {
         const converted=await convertUniversal(files[0],fields.target)
         return reply.header('Content-Type',converted.mime).header('X-Content-Type-Options','nosniff').header('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(converted.name).replace(/['()*]/g,c=>'%' + c.charCodeAt(0).toString(16))}`).send(converted.buffer)
       }
-      if (mode === 'image') {
+      if (mode === 'gif') {
+        const result = await makeGif(files, fields)
+        output = result.data; mime = 'image/gif'; name = `${stem(files[0].name)}-动图.gif`
+        reply.header('X-Image-Width', result.width).header('X-Image-Height', result.height)
+      } else if (mode === 'image') {
         const format = fields.format || 'webp'
         if (!['jpg','jpeg','png','webp','avif','svg','ico'].includes(format)) throw bad('不支持的图片格式')
         const input=await normalizeImage(files[0].buffer)

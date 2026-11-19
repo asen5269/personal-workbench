@@ -54,7 +54,7 @@ const backupNow = () => run('backup', async () => {
 })
 
 async function confirmRestore(label) {
-  await ElMessageBox.confirm(`用「${label}」覆盖当前的待办、笔记、信息管理、书签等数据？\n恢复前会自动把当前数据另存一份，恢复错了可以再恢复回来。`, '从备份恢复', { confirmButtonText: '恢复', cancelButtonText: '取消', type: 'warning' })
+  await ElMessageBox.confirm(`用「${label}」覆盖当前的待办、笔记、客户档案、信息管理、书签等数据？\n恢复前会自动把当前数据另存一份，恢复错了可以再恢复回来。`, '从备份恢复', { confirmButtonText: '恢复', cancelButtonText: '取消', type: 'warning' })
 }
 async function finish(restored) {
   const total = Object.values(restored).reduce((sum, n) => sum + n, 0)
@@ -87,7 +87,7 @@ const remove = item => run('delete:' + item.name, async () => {
     <div class="settings-panel">
       <div class="settings-panel-text">
         <strong>导出与导入</strong>
-        <span>备份包含待办、笔记、信息管理、书签、倒数日、订阅源和界面偏好。资料库文件与书架电子书不在其中，请另外保存。</span>
+        <span>备份包含待办、笔记、客户档案、信息管理、书签、倒数日、订阅源和界面偏好。资料库文件与书架电子书不在其中，请另外保存。</span>
       </div>
       <div class="settings-panel-actions">
         <el-button type="primary" :loading="busy === 'export'" @click="exportNow"><IconDownload :size="15" />导出备份</el-button>

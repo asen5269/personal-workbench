@@ -1,6 +1,6 @@
 import {readFileSync} from 'node:fs'
+import {httpError as fail} from './http-error.js'
 const catalog=JSON.parse(readFileSync(new URL('./netease-catalog.json',import.meta.url),'utf8'))
-const fail=(statusCode,message)=>Object.assign(new Error(message),{statusCode})
 const idOf=value=>{if(!/^\d{1,16}$/.test(String(value))||!Number.isSafeInteger(Number(value))||Number(value)<=0)throw fail(400,'无效资源编号');return String(value)}
 const number=(value,min,max,fallback)=>{const n=Number(value??fallback);if(!Number.isInteger(n)||n<min||n>max)throw fail(400,'分页参数无效');return n}
 export function registerNeteaseLibrary(routes,{invoke,getCookie,clearCache,normalize,mediaUrl}){

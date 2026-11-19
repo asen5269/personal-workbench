@@ -1,14 +1,21 @@
 <script setup>
-// 语音转文字：提交转写任务、轮询进度、展示带时间的字幕行，可复制、下载 SRT/TXT、存为每日笔记。
+// 提取字幕（语音转文字）：提交转写任务、轮询进度、展示带时间的字幕行，可复制、下载 SRT/TXT、存为每日笔记。
 // source：{ mediaId } 或 { libraryId }；title 用于默认热词、文件名和笔记标题。
+// 来自解析结果的视频（有 historyId）转写完成后，后端会自动把字幕存进那条解析历史；saved 为 true 时，打开弹窗直接显示已保存的字幕。
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { ElMessage, ElProgress } from 'element-plus'
-import { IconMicrophone, IconCopy, IconDownload, IconNotebook, IconAlertTriangle, IconPlayerStop } from '@tabler/icons-vue'
+import { useRouter } from 'vue-router'
+import { IconMicrophone, IconCopy, IconDownload, IconNotebook, IconAlertTriangle, IconPlayerStop, IconWand, IconRefresh, IconSparkles, IconArrowBackUp } from '@tabler/icons-vue'
 import AppDialog from './AppDialog.vue'
 import { openSettings } from '../state/ui.js'
+import { rewriteHandoff } from '../state/rewrite.js'
+import { readAiConfig, aiConfigured } from '../state/ai-config.js'
+import { trackTranscribeJob } from '../state/transcribe-jobs.js'
 
-const props = defineProps({ modelValue: Boolean, source: { type: Object, default: null }, title: { type: String, default: '' } })
-const emit = defineEmits(['update:modelValue'])
+const router = useRouter()
+
+const props = defineProps({ modelValue: Boolean, source: { type: Object, default: null }, title: { type: String, default: '' }, historyId: { type: Number, default: null }, videoIndex: { type: Number, default: 0 }, saved: Boolean })
+const emit = defineEmits(['update:modelValue', 'saved'])
 
 const status = ref(null), hotwords = ref(''), job = ref(null), error = ref(''), saving = ref(false), elapsed = ref(0)
 let timer = 0, polling = 0
@@ -19,6 +26,33 @@ const fileName = computed(() => (props.title || '转写').replace(/#\S+/g, '').t
 // 提取音频占前 30%，识别占后 70%
 const percent = computed(() => { const j = job.value; if (!j) return 0; if (j.status === 'done') return 100; if (j.total) return Math.round(30 + j.done / j.total * 70); return Math.round((j.extract || 0) * 30) })
 const waiting = computed(() => running.value && !job.value.total && !job.value.extract)
+
+// AI 纠错：纠错后的文字替换 lines，识别原文留在 rawLines（两者一一对应），可以还原
+const correcting = ref(false)
+let correctAbort = null
+const corrected = computed(() => result.value?.rawLines ? result.value.corrected || {} : null)
+const isFixed = i => !!result.value?.rawLines && result.value.rawLines[i]?.text !== result.value.lines[i]?.text
+async function correctRequest(payload) {
+  correctAbort = new AbortController()
+  const saved = job.value.savedTo
+  const data = await api('/api/transcribe/correct', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: correctAbort.signal, body: JSON.stringify({ ...payload, jobId: job.value.id || undefined, historyId: saved?.historyId, index: saved?.index, title: props.title }) })
+  job.value = { ...job.value, result: data.result }
+  return data.result
+}
+async function correct() {
+  if (correcting.value) return
+  const config = readAiConfig()
+  if (!aiConfigured(config)) { ElMessage.warning('还没有配置大模型接口，请先在“设置 → API 配置”里填写'); emit('update:modelValue', false); openSettings('api'); return }
+  correcting.value = true
+  try {
+    const next = await correctRequest({ config })
+    const n = next.corrected?.changed || 0
+    n ? ElMessage.success(`已纠正 ${n} 处，改动的行已标出，可以还原`) : ElMessage.info('没有发现需要纠正的地方')
+  } catch (e) { if (e.name !== 'AbortError') ElMessage.error(e.message) } finally { correcting.value = false }
+}
+async function revert() {
+  try { await correctRequest({ revert: true }); ElMessage.success('已还原为识别原文') } catch (e) { ElMessage.error(e.message) }
+}
 
 // 与后端 hotwordsFromTitle 一致：话题标签与书名号里的词
 const defaultHotwords = title => [...new Set([...String(title).matchAll(/#([^#\s@]{2,12})/g), ...String(title).matchAll(/[《【「]([^》】」]{2,12})[》】」]/g)].map(m => m[1]))].slice(0, 10).join(' ')
@@ -35,13 +69,45 @@ watch(() => props.modelValue, async open => {
   if (job.value && props.source && job.value.key === JSON.stringify(props.source)) return
   job.value = null; error.value = ''; hotwords.value = defaultHotwords(props.title)
   try { status.value = await api('/api/transcribe/status') } catch (e) { error.value = e.message }
+  // 刷新页面时后台任务还在跑（或刚跑完）：接着看进度，不让用户重新提取
+  if (await resumeJob()) return
+  // 这个视频之前提取过字幕：直接显示保存下来的结果（要重新提取点“重新提取”）
+  if (props.saved && props.historyId != null) {
+    try { job.value = { ...(await api(`/api/transcribe/saved/${props.historyId}/${props.videoIndex}`)), key: JSON.stringify(props.source) } } catch {}
+  }
 }, { immediate: true })
+
+// 转写任务保存在后端内存里，页面刷新后前端靠这里记下的任务编号接上；按“解析记录 + 第几个视频”区分
+const jobKey = () => props.historyId == null ? '' : `workbench-transcribe-job:${props.historyId}:${props.videoIndex}`
+const rememberJob = id => { const key = jobKey(); if (!key) return; try { id ? sessionStorage.setItem(key, id) : sessionStorage.removeItem(key) } catch {} }
+async function resumeJob() {
+  const key = jobKey()
+  let id = ''
+  try { id = key ? sessionStorage.getItem(key) || '' : '' } catch {}
+  if (!id) return false
+  try {
+    const data = await api('/api/transcribe/' + id)
+    if (data.status === 'running') {
+      job.value = { ...data, key: JSON.stringify(props.source) }
+      trackTranscribeJob(id, props.title)
+      elapsed.value = Math.floor((Date.now() - data.started) / 1000)
+      clearInterval(timer); timer = setInterval(() => elapsed.value++, 1000)
+      poll(id)
+      return true
+    }
+    // 已经结束：成功的字幕在解析历史里有保存，由调用方去读；失败的、取消的丢掉
+  } catch {}
+  rememberJob('')
+  return false
+}
 
 async function start() {
   error.value = ''
   try {
     const { id } = await api('/api/transcribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...props.source, hotwords: hotwords.value }) })
     job.value = { id, status: 'running', stage: '提取音频', key: JSON.stringify(props.source) }
+    rememberJob(id)
+    trackTranscribeJob(id, props.title)
     elapsed.value = 0
     clearInterval(timer); timer = setInterval(() => elapsed.value++, 1000)
     poll(id)
@@ -54,25 +120,28 @@ async function poll(id) {
       const data = await api('/api/transcribe/' + id)
       if (token !== polling) return
       job.value = { ...data, key: job.value?.key }
-      if (data.status !== 'running') { clearInterval(timer); if (data.status === 'failed') error.value = data.error; return }
+      if (data.status !== 'running') { clearInterval(timer); rememberJob(''); if (data.status === 'failed') error.value = data.error; if (data.savedTo) emit('saved'); return }
     } catch (e) { error.value = e.message; clearInterval(timer); job.value = null; return }
     await new Promise(r => setTimeout(r, 800))
   }
 }
 async function cancel() {
   if (!job.value) return
-  polling++; clearInterval(timer)
+  polling++; clearInterval(timer); rememberJob('')
   await fetch('/api/transcribe/' + job.value.id, { method: 'DELETE' }).catch(() => {})
   job.value = null
 }
-onBeforeUnmount(() => { polling++; clearInterval(timer) })
+onBeforeUnmount(() => { polling++; clearInterval(timer); correctAbort?.abort() })
 
 const time = ms => { const s = Math.floor(ms / 1000); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` }
 const plain = () => result.value.lines.map(l => l.text).join('').replace(/([。？！])/g, '$1\n').trim()
 async function copy() { try { await navigator.clipboard.writeText(plain()); ElMessage.success('已复制全文') } catch { ElMessage.error('复制失败') } }
 function download(format) {
   const a = document.createElement('a')
-  a.href = `/api/transcribe/${job.value.id}/export?format=${format}&name=${encodeURIComponent(fileName.value)}`
+  // 已存进解析历史的字幕不会过期，优先用保存下来的；没有保存的才用内存里的任务
+  const saved = job.value.savedTo
+  const base = saved ? `/api/transcribe/saved/${saved.historyId}/${saved.index}` : `/api/transcribe/${job.value.id}`
+  a.href = `${base}/export?format=${format}&name=${encodeURIComponent(fileName.value)}`
   document.body.append(a); a.click(); a.remove()
 }
 const escape = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
@@ -81,16 +150,24 @@ async function saveNote() {
   try {
     const id = crypto.randomUUID()
     const paragraphs = plain().split('\n').map(p => `<p>${escape(p)}</p>`).join('')
-    const meta = `<p><em>${escape(props.title || '')}${props.title ? ' · ' : ''}语音转写，${time(result.value.duration * 1000)}${job.value.hotwords ? '，热词：' + escape(job.value.hotwords) : ''}</em></p>`
-    await api('/api/notes/' + id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, title: '转写 · ' + fileName.value, category: '工作', content: meta + paragraphs }) })
-    ElMessage.success('已存为每日笔记')
+    const metaText = `${props.title || ''}${props.title ? ' · ' : ''}语音转写，${time(result.value.duration * 1000)}${job.value.hotwords ? '，热词：' + job.value.hotwords : ''}`
+    const meta = `<p><em>${escape(metaText)}</em></p>`
+    // 笔记同时存纯文字（content，用于搜索和摘要）和富文本（contentHtml，编辑器显示用）；只写 HTML 到 content 会让编辑器把标签原样显示出来
+    await api('/api/notes/' + id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, title: '转写 · ' + fileName.value, category: '转写稿', content: [metaText, ...plain().split('\n')].join('\n'), contentHtml: meta + paragraphs }) })
+    ElMessage.success('已存为每日笔记（转写稿分类）')
   } catch (e) { ElMessage.error(e.message) } finally { saving.value = false }
+}
+// 把转写出的文字稿带到“稿子转写”页面继续整理、改写
+function toRewrite() {
+  rewriteHandoff.value = { text: plain(), title: fileName.value }
+  emit('update:modelValue', false)
+  router.push({ name: 'rewrite' })
 }
 function goEngines() { emit('update:modelValue', false); openSettings('engines') }
 </script>
 
 <template>
-  <AppDialog :model-value="modelValue" title="转文字" :description="title ? title.slice(0, 60) : '把视频或音频里的普通话转成文字稿和字幕'" :width="720" @update:model-value="emit('update:modelValue', $event)">
+  <AppDialog :model-value="modelValue" title="提取字幕" :description="title ? title.slice(0, 60) : '把视频或音频里的普通话提取成文字稿和字幕'" :width="720" @update:model-value="emit('update:modelValue', $event)">
     <div class="transcribe">
       <template v-if="status && !status.available">
         <el-alert type="info" :closable="false" show-icon :title="!status.asr ? '还没有安装语音转文字引擎' : '还需要音视频处理引擎（FFmpeg）来提取音频'">
@@ -121,11 +198,17 @@ function goEngines() { emit('update:modelValue', false); openSettings('engines')
         <div class="transcribe-summary">
           <span>{{ result.lines.length }} 行 · 音频 {{ time(result.duration * 1000) }} · 用时 {{ Math.round(job.seconds) }} 秒</span>
           <span v-if="job.hotwords">热词：{{ job.hotwords }}</span>
+          <span class="transcribe-correct">
+            <template v-if="corrected">已用 {{ corrected.model }} 纠正 {{ corrected.changed || 0 }} 处
+              <el-button text size="small" :disabled="correcting" @click="revert"><IconArrowBackUp :size="14" />还原原文</el-button>
+            </template>
+            <el-button text size="small" type="primary" :loading="correcting" :disabled="!result.lines.length" title="用大模型纠正同音字、专有名词等识别错误，不改时间轴" @click="correct"><IconSparkles v-if="!correcting" :size="14" />{{ correcting ? '正在纠错…' : corrected ? '重新纠错' : 'AI 纠错' }}</el-button>
+          </span>
         </div>
         <el-alert v-if="flagged" type="warning" :closable="false" show-icon :title="`有 ${flagged} 行可能是背景音乐或音效被识别成了字，已标黄，请对照视频确认`" />
         <el-alert v-if="!result.lines.length" type="info" :closable="false" show-icon title="没有识别到说话内容，可能是纯音乐或无人声" />
         <ol v-else class="transcribe-lines">
-          <li v-for="(line, i) in result.lines" :key="i" :class="{ 'is-flagged': line.flag }">
+          <li v-for="(line, i) in result.lines" :key="i" :class="{ 'is-flagged': line.flag, 'is-fixed': isFixed(i) }" :title="isFixed(i) ? '识别原文：' + result.rawLines[i].text : undefined">
             <time>{{ time(line.start) }}</time>
             <span>{{ line.text }}</span>
             <IconAlertTriangle v-if="line.flag" :size="14" aria-label="可能识别有误" />
@@ -139,15 +222,22 @@ function goEngines() { emit('update:modelValue', false); openSettings('engines')
       <template v-if="status && !status.available"><el-button @click="emit('update:modelValue', false)">关闭</el-button></template>
       <template v-else-if="running"><el-button @click="cancel"><IconPlayerStop :size="15" />取消</el-button></template>
       <template v-else-if="result">
-        <el-button text @click="job = null">重新转写</el-button>
-        <el-button :disabled="!result.lines.length" @click="copy"><IconCopy :size="15" />复制全文</el-button>
-        <el-button :disabled="!result.lines.length" @click="download('srt')"><IconDownload :size="15" />SRT 字幕</el-button>
-        <el-button :disabled="!result.lines.length" @click="download('txt')"><IconDownload :size="15" />TXT</el-button>
-        <el-button type="primary" :loading="saving" :disabled="!result.lines.length" @click="saveNote"><IconNotebook :size="15" />存为笔记</el-button>
+        <div class="transcribe-foot">
+          <el-button text class="transcribe-redo" @click="job = null"><IconRefresh :size="15" />重新提取</el-button>
+          <div class="transcribe-tools" role="group" aria-label="复制和导出">
+            <el-button text title="复制全文" aria-label="复制全文" :disabled="!result.lines.length" @click="copy"><IconCopy :size="15" />复制</el-button>
+            <el-button text title="下载 SRT 字幕" aria-label="下载 SRT 字幕" :disabled="!result.lines.length" @click="download('srt')"><IconDownload :size="15" />SRT</el-button>
+            <el-button text title="下载 TXT 文字稿" aria-label="下载 TXT 文字稿" :disabled="!result.lines.length" @click="download('txt')"><IconDownload :size="15" />TXT</el-button>
+          </div>
+          <div class="transcribe-actions">
+            <el-button :disabled="!result.lines.length" @click="toRewrite"><IconWand :size="15" />转写成稿子</el-button>
+            <el-button type="primary" :loading="saving" :disabled="!result.lines.length" @click="saveNote"><IconNotebook :size="15" />存为笔记</el-button>
+          </div>
+        </div>
       </template>
       <template v-else>
         <el-button @click="emit('update:modelValue', false)">取消</el-button>
-        <el-button type="primary" :disabled="!status || !source" @click="start"><IconMicrophone :size="15" />开始转写</el-button>
+        <el-button type="primary" :disabled="!status || !source" @click="start"><IconMicrophone :size="15" />开始提取</el-button>
       </template>
     </template>
   </AppDialog>
@@ -165,8 +255,27 @@ function goEngines() { emit('update:modelValue', false); openSettings('engines')
 .transcribe-lines { max-height: min(52vh, 460px); margin: 0; padding: 4px; overflow: auto; list-style: none; border-radius: var(--radius-control); background: var(--color-sunken); }
 .transcribe-lines li { display: grid; grid-template-columns: 44px 1fr auto; align-items: baseline; gap: 10px; padding: 5px 8px; border-radius: var(--radius-small); font-size: 14px; line-height: 1.65; }
 .transcribe-lines time { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--color-muted); }
+.transcribe-lines li.is-fixed { background: color-mix(in srgb, var(--color-accent) 14%, transparent); }
 .transcribe-lines li.is-flagged { background: var(--color-warning-soft); }
+.transcribe-correct { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
+.transcribe-correct .el-button { margin: 0; }
+.transcribe-correct svg { margin-right: 3px; }
 .transcribe-lines li.is-flagged svg { color: var(--color-warning); }
 .el-dialog__footer .el-button svg { margin-right: 4px; }
 @media (max-width: 600px) { .el-dialog__footer .el-button { margin: 4px 0 0 6px; } }
+/* 转写完成后的底部操作：左边“重新转写”和复制/导出（分段样式的一组），右边主要操作；放不下时分成两行 */
+.transcribe-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; width: 100%; }
+.el-dialog__footer .transcribe-foot .el-button { margin: 0; }
+.transcribe-redo { color: var(--color-muted); }
+.transcribe-tools { display: inline-flex; margin-right: auto; padding: 2px; border-radius: 11px; background: color-mix(in srgb, var(--color-ink) 8%, transparent); }
+.transcribe-tools .el-button { height: 30px; padding: 0 12px; border-radius: 9px; color: var(--color-ink); }
+.transcribe-tools .el-button:hover:not(:disabled) { background: var(--color-surface); }
+.transcribe-tools .el-button:disabled { opacity: 0.45; }
+.transcribe-actions { display: flex; gap: 8px; }
+@media (max-width: 600px) {
+  .transcribe-tools { margin-right: 0; flex: 1 1 100%; }
+  .transcribe-tools .el-button { flex: 1; }
+  .transcribe-actions { flex: 1 1 100%; }
+  .transcribe-actions .el-button { flex: 1; }
+}
 </style>

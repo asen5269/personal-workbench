@@ -59,3 +59,36 @@ test('资料库：多级目录、任意类型文件、原样下载、安全预�
     assert.deepEqual(await readdir(directory),[])
   } finally { await app.close(); db.close(); await rm(directory,{recursive:true,force:true}) }
 })
+
+test('资料库：拖入本机文件按路径保存副本，重名自动编号，拒绝文件夹和不可信请求', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'workbench-library-import-'))
+  const source = await mkdtemp(join(tmpdir(), 'workbench-drop-source-'))
+  const db = new Database(':memory:'), app = Fastify()
+  registerLibrary(app, db, directory, { maxFileSize: 64 })
+  const { writeFile, mkdir } = await import('node:fs/promises')
+  const post = (payload, headers = { 'x-workbench-drop': '1' }) => app.inject({ method: 'POST', url: '/api/library/import', headers, payload })
+  try {
+    await app.ready()
+    const a = join(source, '报告.txt'), big = join(source, 'big.bin'), dir = join(source, '文件夹')
+    await writeFile(a, 'hello'); await writeFile(big, Buffer.alloc(100)); await mkdir(dir)
+
+    const first = (await post({ paths: [a] })).json()
+    assert.equal(first.imported[0].name, '报告.txt')
+    assert.equal(first.imported[0].size, 5)
+    // 原文件还在，资料库里是一份副本
+    assert.equal((await app.inject(`/api/library/${first.imported[0].id}/content`)).body, 'hello')
+    assert.ok((await readdir(source)).includes('报告.txt'))
+
+    const second = (await post({ paths: [a, a, big, dir, 'relative.txt', join(source, '不存在.txt'), 42] })).json()
+    assert.deepEqual(second.imported.map(item => item.name), ['报告 (1).txt', '报告 (2).txt'])
+    assert.deepEqual(second.failed.map(item => item.error), ['单个文件最大 2GB', '暂不支持文件夹，请逐个文件拖入', '文件路径无效', '文件不存在或无法读取', '文件路径无效'])
+
+    assert.equal((await post({ paths: [a] }, {})).statusCode, 403)
+    assert.equal((await post({ paths: [a] }, { 'x-workbench-drop': '1', origin: 'https://evil.example' })).statusCode, 403)
+    assert.equal((await post({ paths: [] })).statusCode, 400)
+    assert.equal((await post({ parent: 'missing', paths: [a] })).statusCode, 404)
+  } finally {
+    await app.close(); db.close()
+    await rm(directory, { recursive: true, force: true }); await rm(source, { recursive: true, force: true })
+  }
+})

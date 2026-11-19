@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
+import { badRequest as fail } from './http-error.js'
 
 // 倒数日 / 纪念日。
 //   GET /api/countdowns   POST /api/countdowns   PUT /api/countdowns/:id   DELETE /api/countdowns/:id
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 const REPEATS = ['none', 'yearly', 'monthly']
-const fail = message => Object.assign(Error(message), { statusCode: 400 })
 
 export function cleanCountdown(body) {
   const title = typeof body?.title === 'string' ? body.title.trim() : ''

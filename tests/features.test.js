@@ -18,7 +18,6 @@ import { normalizeLayout } from '../src/state/overview-layout.js'
 import { registerPersonal } from '../server/lib/personal.js'
 import { streak, recentDays, rate } from '../src/utils/habits.js'
 import { resolveSearch } from '../src/utils/search-engines.js'
-import { dailyMinutes } from '../src/state/focus.js'
 
 const SEALED = 'enc:v1:AAAAAAAAAAAAAAAA:BBBBBBBB'
 async function server() {
@@ -157,20 +156,25 @@ test('money: cycles, currencies and next charge', () => {
 test('overview layout drops unknown cards and adds new ones', () => {
   const layout = normalizeLayout({ v: 2, strip: [], left: ['notes', 'ghost', 'notes'], right: ['tasks'], bottom: [], hidden: ['hub'] })
   assert.deepEqual(layout.left, ['websearch', 'notes'])
-  assert.deepEqual(layout.strip, ['habits', 'focus', 'countdown', 'feed'])
+  assert.deepEqual(layout.strip, ['feed'])
   assert.deepEqual(layout.right, ['snippets', 'knowledge', 'tools', 'tasks'])
-  assert.deepEqual(layout.hidden, ['hub'])
-  // 最早的布局没有小卡片区：原来在左右列的小卡片挪进去，隐藏的保持隐藏
+  assert.deepEqual(layout.hidden, ['hub', 'habits', 'countdown'])
+  // 最早的布局没有小卡片区：原来在左右列的小卡片挪进去（习惯打卡、倒数日随后被默认隐藏；已移除的番茄专注会被丢掉），原本隐藏的保持隐藏
   const old = normalizeLayout({ left: ['tasks', 'habits', 'notes', 'feed'], right: ['countdown', 'tools'], bottom: ['hub'], hidden: ['focus'] })
-  assert.deepEqual(old.strip, ['habits', 'notes', 'countdown', 'feed'])
+  assert.deepEqual(old.strip, ['notes', 'feed'])
   assert.deepEqual(old.left, ['websearch', 'tasks'])
   assert.deepEqual(old.right, ['snippets', 'knowledge', 'tools'])
-  assert.deepEqual(old.hidden, ['focus'])
-  // 上一版已有小卡片区：信息流接到后面
+  assert.deepEqual(old.hidden, ['habits', 'countdown'])
+  // 上一版已有小卡片区：信息流接到后面，习惯打卡和倒数日被放进「不显示」，番茄专注被丢掉
   const v1 = normalizeLayout({ strip: ['focus', 'habits', 'notes', 'countdown'], left: ['websearch', 'tasks', 'feed'], right: ['snippets'], bottom: ['hub'], hidden: [] })
-  assert.deepEqual(v1.strip, ['focus', 'habits', 'notes', 'countdown', 'feed'])
+  assert.deepEqual(v1.strip, ['notes', 'feed'])
   assert.deepEqual(v1.left, ['websearch', 'tasks'])
-  assert.equal(v1.v, 2)
+  assert.deepEqual(v1.hidden, ['habits', 'countdown'])
+  assert.equal(v1.v, 3)
+  // 已是新版本的布局不会再被改动：用户在「自定义总览」里把卡片加回来之后会一直保留
+  const kept = normalizeLayout({ v: 3, strip: ['habits', 'notes'], left: [], right: [], bottom: [], hidden: [] })
+  assert.ok(kept.strip.includes('habits'))
+  assert.deepEqual(kept.hidden, ['countdown'])
 })
 
 test('vault: master password encrypts, rejects wrong passwords and never stores plaintext', async () => {
@@ -184,13 +188,11 @@ test('vault: master password encrypts, rejects wrong passwords and never stores 
   assert.match(sealed, /^enc:v1:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$/, '格式与服务端校验一致')
 })
 
-test('focus sessions, habits, snippets and wallpaper endpoints', async () => {
+test('habits, snippets and wallpaper endpoints', async () => {
   const { call, close } = await server()
   try {
-    const now = Date.now()
-    assert.equal((await call('POST', '/api/focus', { started: now - 1500000, ended: now, minutes: 25, title: '写周报' })).status, 201)
-    assert.equal((await call('POST', '/api/focus', { started: now, ended: now - 1, minutes: 25 })).status, 400)
-    assert.equal((await call('GET', '/api/focus')).body[0].title, '写周报')
+    // 番茄钟已移除：接口不再存在
+    assert.equal((await call('GET', '/api/focus')).status, 404)
 
     const habit = (await call('POST', '/api/habits', { title: '跑步', emoji: '🏃', days: [1, 3, 5] })).body
     assert.deepEqual(habit.days, [1, 3, 5])
@@ -227,15 +229,12 @@ test('habit streaks skip rest days and tolerate an unchecked today', () => {
   assert.ok(rate(habit, done, '2026-11-08', 14) > 0.5)
 })
 
-test('web search prefixes, URLs and focus totals', () => {
+test('web search prefixes and URLs', () => {
   assert.equal(resolveSearch('gh vue router', 'baidu').url, 'https://github.com/search?q=vue%20router')
   assert.equal(resolveSearch('天气', 'bing').url, 'https://cn.bing.com/search?q=%E5%A4%A9%E6%B0%94')
   assert.equal(resolveSearch('gh', 'baidu').engine.id, 'baidu', '只有前缀没有内容时按普通搜索')
   assert.equal(resolveSearch('example.com/docs', 'baidu').url, 'https://example.com/docs')
   assert.equal(resolveSearch('3.14 是什么', 'baidu').engine.id, 'baidu')
-  const t = new Date('2026-11-08T10:00:00').getTime()
-  const days = dailyMinutes([{ started: t, minutes: 25 }, { started: t - 86400000, minutes: 45 }, { started: t - 30 * 86400000, minutes: 99 }], '2026-11-08', 3)
-  assert.deepEqual(days.map(d => [d.day, d.minutes]), [['2026-11-06', 0], ['2026-11-07', 45], ['2026-11-08', 25]])
 })
 
 test('entries: free-form fields, tags, favorites and legacy records', async () => {

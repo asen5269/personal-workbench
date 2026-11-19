@@ -12,3 +12,6 @@
 @media(hover:hover){.parse-history-panel button:hover:not(:disabled),.parser-history-toggle:hover{opacity:.7}.history-delete{opacity:0}.history-item:hover .history-delete,.history-item:focus-within .history-delete{opacity:1}}
 @media(max-width:850px){.parser-workspace{grid-template-columns:1fr}.parser-workspace>.parser-history-sidebar{display:none}.parser-empty{min-height:240px}.history-expired{flex-wrap:wrap}}
 @media(prefers-reduced-motion:reduce){.parse-history-panel button,.parser-history-toggle{transition:none}}
+
+.history-open.el-button{height:auto;margin:0;justify-content:flex-start;white-space:normal}.history-open.el-button>span{display:flex;align-items:center;gap:9px;min-width:0;width:100%}.history-icon.el-button,.parser-history-toggle.el-button,.history-text-button.el-button{margin:0}.history-text-button.el-button{height:auto}.history-text-button.el-button>span{gap:5px}.history-copy{text-align:left}.parser-history-toggle.el-button>span,.history-icon.el-button>span{display:grid;place-items:center}
+@media(prefers-reduced-motion:reduce){.parse-history-panel button:active:not(:disabled),.parser-history-toggle:active{transform:none}}

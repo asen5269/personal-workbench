@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "desktop:dev": "tauri dev",
     "desktop:prepare": "npm run build && node desktop/prepare-windows.js && pwsh -NoProfile -File desktop/prepare-crt.ps1 && pwsh -NoProfile -File desktop/download-webview2.ps1 && pwsh -NoProfile -File desktop/prepare-archive.ps1",
     "desktop:engines": "node desktop/prepare-engines.js",
     "desktop:build": "npm run desktop:prepare && tauri build --bundles nsis && node desktop/collect-release.js",

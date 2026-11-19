@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { DOMParser } from '@xmldom/xmldom'
+import { httpError as fail } from './http-error.js'
 
 // 信息流：热榜（知乎、微博、B 站）与任意 RSS / Atom 订阅。结果在内存里缓存 10 分钟。
 //   GET    /api/feeds                 订阅列表
@@ -11,7 +12,6 @@ import { DOMParser } from '@xmldom/xmldom'
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
 const TTL = 10 * 60 * 1000, LIMIT = 20, MAX_BYTES = 5 * 1024 * 1024
-const fail = (code, message) => Object.assign(Error(message), { statusCode: code })
 const heat = n => (n >= 10000 ? (n / 10000).toFixed(n >= 100000 ? 0 : 1) + ' 万' : String(n))
 
 export const BUILTINS = {

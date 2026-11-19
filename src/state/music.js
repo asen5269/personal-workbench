@@ -2,7 +2,7 @@ import { reactive, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
 export const music = reactive({ tracks: [], onlineTracks: [], playlists: [], current: '', queue: [], playing: false, loading: false, quality:'standard', time: 0, duration: 0, volume: .7, muted: false, mode: 'list', remember: true, mini: true, busy: false, progress: '', error: '', ready: false })
-watch(()=>music.error,message=>{if(message)ElMessage.error({message,grouping:true,showClose:true})})
+watch(()=>music.error,message=>{if(message&&typeof document!=='undefined')ElMessage.error({message,grouping:true,showClose:true})})
 export const findMusicTrack = id => music.tracks.find(t => t.id === id) || music.onlineTracks.find(t => t.id === id)
 export const currentTrack = computed(() => findMusicTrack(music.current))
 const audio = new Audio()

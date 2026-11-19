@@ -18,6 +18,7 @@ async function api(url, options) {
 
 export async function loadVault() {
   const { vault: meta } = await api('/api/vault')
+  if (vault.meta?.check !== meta?.check) lock()
   vault.meta = meta
   vault.loaded = true
   if (!meta) lock()
@@ -71,7 +72,11 @@ export function plainCount(entries) {
 }
 
 async function rewrite(nextKey, nextMeta, decode) {
-  const entries = await api('/api/entries')
+  const previousCheck = vault.meta?.check ?? null
+  const [entries, identities] = await Promise.all([api('/api/entries'), api('/api/customer-identities')])
+  const customerIdentities = await Promise.all(identities.map(async ({ id, identity }) => ({
+    id, previous: identity, identity: await seal(nextKey, await decode(identity, { name: '客户身份证号' })),
+  })))
   const payload = []
   for (const entry of entries) {
     const fields = secretFields(entry).filter(f => f.value)
@@ -80,7 +85,7 @@ async function rewrite(nextKey, nextMeta, decode) {
     for (const f of fields) secrets[f.id] = await seal(nextKey, await decode(f.value, entry))
     payload.push({ id: entry.id, secrets })
   }
-  await api('/api/vault', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ vault: nextMeta, entries: payload }) })
+  await api('/api/vault', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ vault: nextMeta, entries: payload, previousCheck, customerIdentities }) })
   key = nextKey
   vault.meta = nextMeta
   vault.unlocked = true

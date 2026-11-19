@@ -5,7 +5,6 @@ export const OVERVIEW_CARDS = [
   { id: 'websearch', name: '网页搜索' },
   { id: 'tasks', name: '今日待办' },
   { id: 'habits', name: '习惯打卡' },
-  { id: 'focus', name: '番茄专注' },
   { id: 'snippets', name: '常用短语' },
   { id: 'notes', name: '每日笔记' },
   { id: 'feed', name: '信息流' },
@@ -22,17 +21,26 @@ export const COLUMNS = [
   { id: 'hidden', name: '不显示' },
 ]
 const KEY = 'workbench-overview-layout'
-const DEFAULT = { strip: ['habits', 'notes', 'focus', 'countdown', 'feed'], left: ['websearch', 'tasks'], right: ['snippets', 'knowledge', 'tools'], bottom: ['hub'], hidden: [] }
-const VERSION = 2
+// 习惯打卡、倒数日默认不显示（可在「自定义总览」里重新加回来）。番茄专注已移除，旧布局里的它会被丢掉
+const RETIRED = ['habits', 'countdown']
+const DEFAULT = { strip: ['notes', 'feed'], left: ['websearch', 'tasks'], right: ['snippets', 'knowledge', 'tools'], bottom: ['hub'], hidden: [...RETIRED] }
+const VERSION = 3
 
-/** 旧版布局：把默认属于小卡片区的卡片挪进去（接在已有的后面），隐藏的保持隐藏 */
+/** 旧版布局升级：v2 把默认属于小卡片区的卡片挪进去（接在已有的后面），隐藏的保持隐藏；v3 把上面三张卡片放进「不显示」 */
 function migrate(value) {
   if (!value || typeof value !== 'object' || value.v >= VERSION) return value
-  const hidden = Array.isArray(value.hidden) ? value.hidden : []
-  const strip = Array.isArray(value.strip) ? [...value.strip] : []
-  for (const id of DEFAULT.strip) if (!hidden.includes(id) && !strip.includes(id)) strip.push(id)
-  const out = { ...value, strip }
-  for (const column of ['left', 'right', 'bottom']) if (Array.isArray(value[column])) out[column] = value[column].filter(id => !strip.includes(id))
+  let out = value
+  if (!(value.v >= 2)) {
+    const hidden = Array.isArray(value.hidden) ? value.hidden : []
+    const strip = Array.isArray(value.strip) ? [...value.strip] : []
+    for (const id of DEFAULT.strip) if (!hidden.includes(id) && !strip.includes(id)) strip.push(id)
+    out = { ...value, strip }
+    for (const column of ['left', 'right', 'bottom']) if (Array.isArray(value[column])) out[column] = value[column].filter(id => !strip.includes(id))
+  }
+  out = { ...out }
+  for (const column of ['strip', 'left', 'right', 'bottom']) if (Array.isArray(out[column])) out[column] = out[column].filter(id => !RETIRED.includes(id))
+  const hidden = Array.isArray(out.hidden) ? out.hidden : []
+  out.hidden = [...hidden, ...RETIRED.filter(id => !hidden.includes(id))]
   return out
 }
 

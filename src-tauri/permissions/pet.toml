@@ -1,0 +1,7 @@
+[[permission]]
+identifier = "allow-pet-publish"
+commands.allow = ["pet_publish", "pet_say"]
+
+[[permission]]
+identifier = "allow-pet-window"
+commands.allow = ["pet_ready", "pet_screen", "pet_move", "pet_hit", "pet_menu", "pet_action", "pet_trash"]

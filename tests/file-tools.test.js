@@ -14,6 +14,68 @@ function multipart(files, fields={}) {
   return {payload:Buffer.concat(parts),headers:{'content-type':`multipart/form-data; boundary=${boundary}`}}
 }
 
+test('GIF 按上传顺序合成，保留每帧时长，支持画面比例和压缩', async () => {
+  const app = Fastify()
+  registerFileTools(app)
+  const first = await sharp({ create: { width: 80, height: 40, channels: 3, background: 'red' } }).png().toBuffer()
+  const second = await sharp({ create: { width: 40, height: 80, channels: 3, background: 'blue' } }).webp({ lossless: true }).toBuffer()
+  const files = [{ name: 'first.png', buffer: first }, { name: 'second.webp', buffer: second }]
+  const request = (images, fields) => app.inject({ method: 'POST', url: '/api/file-tools/convert?mode=gif', ...multipart(images, fields) })
+  try {
+    const response = await request(files, { ratio: '1:1', delay: 300, colors: 64 })
+    assert.equal(response.statusCode, 200, response.body)
+    assert.equal(response.headers['content-type'], 'image/gif')
+    assert.equal(response.headers['x-image-width'], '80')
+    assert.equal(response.headers['x-image-height'], '80')
+    const output = sharp(response.rawPayload, { animated: true })
+    const { pages, pageHeight, delay, loop } = await output.metadata()
+    assert.deepEqual({ pages, pageHeight, delay, loop }, { pages: 2, pageHeight: 80, delay: [300, 300], loop: 0 })
+    const pixels = await output.ensureAlpha().raw().toBuffer()
+    const pixel = (x, y) => [...pixels.subarray((y * 80 + x) * 4, (y * 80 + x) * 4 + 4)]
+    assert.equal(pixel(0, 0)[3], 0)
+    assert.deepEqual(pixel(40, 40), [255, 0, 0, 255])
+    assert.deepEqual(pixel(40, 120), [0, 0, 255, 255])
+
+    const original = await request([files[0]], {})
+    const fitted = await request([files[0]], { ratio: '3:2', fit: 'cover', maxEdge: 64 })
+    assert.equal(original.statusCode, 200, original.body)
+    assert.equal(fitted.statusCode, 200, fitted.body)
+    const image = await sharp(fitted.rawPayload).metadata()
+    assert.deepEqual([image.width, image.height, image.pages], [64, 43, 1])
+    assert.ok(fitted.rawPayload.length < original.rawPayload.length)
+    for (const [fields, expected] of [
+      [{ width: 96 }, [96, 48]],
+      [{ height: 96, ratio: '3:2' }, [144, 96]],
+      [{ width: 220, height: 110, ratio: '1:1', maxEdge: 64 }, [220, 110]],
+    ]) {
+      const sized = await request(files, fields)
+      assert.equal(sized.statusCode, 200, sized.body)
+      const info = await sharp(sized.rawPayload, { animated: true }).metadata()
+      assert.deepEqual([info.width, info.pageHeight, info.pages], [...expected, 2])
+    }
+    for (const fields of [{ width: 0 }, { height: 1081 }, { width: 1.5 }, { width: 100, ratio: '1:100' }]) {
+      assert.equal((await request(files, fields)).statusCode, 400)
+    }
+    const gradient = Buffer.from(Array.from({ length: 128 * 96 * 3 }, (_, index) => {
+      const x = Math.floor(index / 3) % 128, y = Math.floor(index / (3 * 128))
+      return [x * 2, y * 2, x + y][index % 3]
+    }))
+    const sample = await sharp(gradient, { raw: { width: 128, height: 96, channels: 3 } }).png().toBuffer()
+    const detailed = await request([{ name: 'gradient.png', buffer: sample }], { colors: 256 })
+    const compressed = await request([{ name: 'gradient.png', buffer: sample }], { colors: 64 })
+    assert.equal(detailed.statusCode, 200)
+    assert.equal(compressed.statusCode, 200)
+    assert.ok(compressed.rawPayload.length < detailed.rawPayload.length)
+    for (const fields of [{ ratio: '0:3' }, { fit: 'fill' }, { colors: 257 }, { maxEdge: 1081 }, { delay: 81 }]) {
+      assert.equal((await request(files, fields)).statusCode, 400)
+    }
+    assert.equal((await request([], { ratio: '1:1' })).statusCode, 400)
+    assert.equal((await request(Array.from({ length: 21 }, () => files[0]), {})).statusCode, 413)
+  } finally {
+    await app.close()
+  }
+})
+
 test('图片转换保留比例、不放大、JPG 透明填白及参数验证',async()=>{
   const app=Fastify();registerFileTools(app)
   const buffer=await sharp({create:{width:120,height:80,channels:4,background:{r:255,g:0,b:0,alpha:0}}}).png().toBuffer()

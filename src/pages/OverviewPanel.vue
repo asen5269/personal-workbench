@@ -16,7 +16,6 @@ import ArchiveHubCard from '../components/overview/ArchiveHubCard.vue'
 import LayoutEditor from '../components/overview/LayoutEditor.vue'
 import WebSearchCard from '../components/WebSearchCard.vue'
 import HabitsCard from '../components/HabitsCard.vue'
-import FocusCard from '../components/FocusCard.vue'
 import SnippetsCard from '../components/SnippetsCard.vue'
 import { overviewLayout } from '../state/overview-layout.js'
 import '../css/overview-fixed.css'
@@ -27,8 +26,8 @@ const emit = defineEmits(['navigate'])
 const router = useRouter()
 const editing = ref(false)
 // 内容不多的小卡片：总览变成单列时两两并排，避免拉得太宽
-const COMPACT = new Set(['focus', 'countdown', 'snippets', 'habits', 'tools'])
-const cards = { websearch: WebSearchCard, habits: HabitsCard, focus: FocusCard, snippets: SnippetsCard, tasks: TasksWidget, notes: NotesCard, feed: FeedCard, countdown: CountdownCard, knowledge: KnowledgeCard, tools: ToolsCard, hub: ArchiveHubCard }
+const COMPACT = new Set(['countdown', 'snippets', 'habits', 'tools'])
+const cards = { websearch: WebSearchCard, habits: HabitsCard, snippets: SnippetsCard, tasks: TasksWidget, notes: NotesCard, feed: FeedCard, countdown: CountdownCard, knowledge: KnowledgeCard, tools: ToolsCard, hub: ArchiveHubCard }
 
 function navigate(name, query) {
   if (query) router.push({ name, query })

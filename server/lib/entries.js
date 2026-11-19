@@ -1,3 +1,5 @@
+import { customerCipher } from './customers.js'
+import { badRequest as fail } from './http-error.js'
 // 信息管理：完全自定义的账号密码记录。
 //   一条记录 = 名称 + 任意多个字段（自己起名，分文本 / 密码 / 网址）+ 标签 + 收藏 + 富文本备注，
 //   到期日和费用是可选的，填了才会进续费提醒、日历和支出统计。
@@ -18,7 +20,6 @@ export const CURRENCIES = ['CNY', 'USD', 'HKD', 'EUR', 'GBP', 'JPY']
 const SEALED = /^enc:v1:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$/
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 const FIELD_ID = /^[A-Za-z0-9_-]{1,16}$/
-const fail = message => Object.assign(Error(message), { statusCode: 400 })
 
 export function cleanEntry(body, { sealed }) {
   const input = body && typeof body === 'object' ? body : {}
@@ -121,7 +122,17 @@ export function registerEntries(app, db, settings) {
 
   app.get('/api/vault', () => ({ vault: settings.get('vault') }))
   app.put('/api/vault', (req, reply) => {
-    const { vault, entries } = req.body || {}
+    const { vault, entries, customerIdentities = [], previousCheck } = req.body || {}
+    if (previousCheck !== undefined && previousCheck !== (settings.get('vault')?.check ?? null)) {
+      return reply.code(409).send({ error: '主密码已变更，请重新打开设置' })
+    }
+    const hasCustomers = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'customers' AND type = 'table'").get()
+    const identities = hasCustomers ? db.prepare("SELECT id, identity FROM customers WHERE identity <> ''").all() : []
+    const incoming = new Map(Array.isArray(customerIdentities) ? customerIdentities.map(item => [item?.id, item]) : [])
+    if (incoming.size !== identities.length || identities.some(({ id, identity }) => {
+      const update = incoming.get(id)
+      return update?.previous !== identity || typeof update?.identity !== 'string' || !customerCipher.test(update.identity)
+    })) return reply.code(409).send({ error: '客户身份证号已变动，请重试' })
     if (!validVault(vault) || !Array.isArray(entries)) return reply.code(400).send({ error: '加密数据无效' })
     const all = new Map(db.prepare('SELECT * FROM entries').all().map(x => [x.id, row(x)]))
     const updates = new Map()
@@ -140,6 +151,10 @@ export function registerEntries(app, db, settings) {
     const save = db.prepare('UPDATE entries SET data=? WHERE id=?')
     db.transaction(() => {
       for (const { id, ...data } of updates.values()) save.run(JSON.stringify(data), id)
+      if (identities.length) {
+        const saveIdentity = db.prepare('UPDATE customers SET identity = ? WHERE id = ?')
+        for (const { id } of identities) saveIdentity.run(incoming.get(id).identity, id)
+      }
       settings.set('vault', vault)
     })()
     return { saved: updates.size }

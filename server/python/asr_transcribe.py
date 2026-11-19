@@ -7,6 +7,7 @@
 模型目录结构：seaco/（model_quant.onnx + model_eb_quant.onnx）、vad/、punc/。
 """
 import json
+import os
 import re
 import sys
 import types
@@ -131,7 +132,11 @@ def main():
     duration = len(pcm) / SAMPLE_RATE
     vad = Fsmn_vad(f"{models}/vad", quantize=True)
     segments = [s for s in segment(speech_prob(vad, pcm)) if s[1] - s[0] > 100]
-    asr = SeacoParaformer(f"{models}/seaco", batch_size=1, quantize=True)
+    # seaco 目录里有未量化的 model.onnx + model_eb.onnx 时优先用（略准，约 960MB、慢一成）；
+    # 离线引擎包只带 int8 量化版，会自动用量化版。WORKBENCH_ASR_FULL=0 可强制用量化版，=1 强制用未量化版。
+    seaco = f"{models}/seaco"
+    full = os.path.exists(f"{seaco}/model.onnx") and os.path.exists(f"{seaco}/model_eb.onnx")
+    asr = SeacoParaformer(seaco, batch_size=1, quantize=os.environ.get("WORKBENCH_ASR_FULL", "1" if full else "0") != "1")
     texts = []
     for index, (start, end) in enumerate(segments):
         clip = pcm[start * SAMPLE_RATE // 1000:end * SAMPLE_RATE // 1000]

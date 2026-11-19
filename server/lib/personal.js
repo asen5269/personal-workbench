@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-// 个人效率小工具的数据：专注记录、习惯打卡、常用短语、壁纸。
-//   专注   GET /api/focus?since=  POST /api/focus  DELETE /api/focus/:id
+// 个人效率小工具的数据：习惯打卡、常用短语、壁纸。
 //   习惯   GET /api/habits?from=  POST /api/habits  PUT /api/habits/:id  DELETE /api/habits/:id  PUT /api/habits/:id/checks/:day
 //   短语   GET /api/snippets  POST /api/snippets  PUT /api/snippets/:id  DELETE /api/snippets/:id  POST /api/snippets/:id/use
 //   壁纸   GET /api/wallpaper  PUT /api/wallpaper（图片原始字节）  DELETE /api/wallpaper  GET /api/wallpaper/bing
@@ -25,30 +24,13 @@ export function cleanHabit(body) {
 }
 
 export function registerPersonal(app, db, settings) {
-  db.exec(`CREATE TABLE IF NOT EXISTS focus_sessions (id TEXT PRIMARY KEY, started INTEGER NOT NULL, ended INTEGER NOT NULL, minutes INTEGER NOT NULL, task_id TEXT, title TEXT NOT NULL DEFAULT '');
-    CREATE INDEX IF NOT EXISTS focus_started ON focus_sessions(started);
-    CREATE TABLE IF NOT EXISTS habits (id TEXT PRIMARY KEY, data TEXT NOT NULL, position INTEGER NOT NULL, created INTEGER NOT NULL);
+  db.exec(`CREATE TABLE IF NOT EXISTS habits (id TEXT PRIMARY KEY, data TEXT NOT NULL, position INTEGER NOT NULL, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS habit_checks (habit_id TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY (habit_id, day));
     CREATE TABLE IF NOT EXISTS snippets (id TEXT PRIMARY KEY, title TEXT NOT NULL, content TEXT NOT NULL, position INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0);`)
 
   app.register(async routes => {
     routes.setErrorHandler((error, req, reply) => reply.code(error.statusCode || 500).send({ error: error.statusCode ? error.message : '操作失败，请重试' }))
     routes.addContentTypeParser(Object.keys(WALLPAPER_TYPES), { parseAs: 'buffer', bodyLimit: MAX_WALLPAPER }, (req, body, done) => done(null, body))
-
-    /* 专注 */
-    routes.get('/api/focus', req => {
-      const since = Number(req.query.since) || Date.now() - 30 * 86400000
-      return db.prepare('SELECT id, started, ended, minutes, task_id AS taskId, title FROM focus_sessions WHERE started>=? ORDER BY started DESC LIMIT 2000').all(since)
-    })
-    routes.post('/api/focus', (req, reply) => {
-      const { started, ended, minutes, taskId = null, title = '' } = req.body || {}
-      if (!Number.isFinite(started) || !Number.isFinite(ended) || ended <= started || ended > Date.now() + 60000) throw fail(400, '专注时间无效')
-      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 240) throw fail(400, '专注时长无效')
-      const row = { id: randomUUID(), started, ended, minutes, taskId: typeof taskId === 'string' ? taskId.slice(0, 64) : null, title: String(title || '').slice(0, 200) }
-      db.prepare('INSERT INTO focus_sessions VALUES (@id,@started,@ended,@minutes,@taskId,@title)').run(row)
-      return reply.code(201).send(row)
-    })
-    routes.delete('/api/focus/:id', req => ({ deleted: db.prepare('DELETE FROM focus_sessions WHERE id=?').run(req.params.id).changes }))
 
     /* 习惯 */
     const habit = id => db.prepare('SELECT id FROM habits WHERE id=?').get(id)

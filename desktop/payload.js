@@ -14,9 +14,10 @@ export function copy(from, to) {
 
 const walk = dir => readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)])
 
-// 从 server/ 出发，收集被 import 的 src/ 文件（含它们之间的相对引用）
+// 从打进安装包的后台代码（server/index.js、server/lib）出发，收集被 import 的 src/ 文件（含它们之间的相对引用）。
+// 不扫整个 server/：开发时的数据目录 server/data 里有发布引擎的 Python 环境等第三方 JS，不是后台代码
 function sharedSources() {
-  const found = new Set(), queue = walk(join(root, 'server')).filter(p => p.endsWith('.js'))
+  const found = new Set(), queue = [join(root, 'server/index.js'), ...walk(join(root, 'server/lib'))].filter(p => p.endsWith('.js'))
   const src = join(root, 'src') + '/'
   while (queue.length) {
     const file = queue.pop()

@@ -3,8 +3,8 @@
   "productName": "个人工作台",
   "version": "0.1.0",
   "identifier": "com.personal.workbench",
-  "build": { "frontendDist": "../dist" },
-  "app": { "windows": [], "security": { "csp": null } },
+  "build": { "frontendDist": "../dist", "devUrl": "http://127.0.0.1:5173", "beforeDevCommand": "npm start" },
+  "app": { "withGlobalTauri": true, "windows": [], "security": { "csp": null } },
   "bundle": {
     "active": true,
     "targets": ["nsis"],

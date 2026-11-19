@@ -8,6 +8,8 @@ import './state/theme.js'
 import './state/wallpaper.js'
 import './state/glass.js'
 import App from './App.vue'
+import { connectIsland } from './state/island.js'
+import { connectPet } from './state/pet.js'
 import { router } from './router.js'
 import './css/element-theme.css'
 import './css/workspace-header.css'
@@ -34,8 +36,21 @@ document.addEventListener('keydown', event => {
   if (['Tab','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.key)) document.documentElement.dataset.keyboardFocus = 'true'
 }, true)
 document.addEventListener('pointerdown', () => { delete document.documentElement.dataset.keyboardFocus }, true)
+// 文件拖到页面上没有落点的地方时，浏览器（尤其桌面端的 WebKit）会把整个窗口跳到这个文件，回不来。
+// 各页面的上传区自己处理 drop 并 preventDefault；这里在冒泡到 window 时兜底，把没人接收的文件拖放拦掉，鼠标显示“不能放”。
+const isFileDrag = event => [...(event.dataTransfer?.types || [])].includes('Files')
+window.addEventListener('dragover', event => {
+  if (!isFileDrag(event) || event.defaultPrevented) return
+  event.preventDefault()
+  event.dataTransfer.dropEffect = 'none'
+})
+window.addEventListener('drop', event => { if (isFileDrag(event) && !event.defaultPrevented) event.preventDefault() })
 for (const component of [ElButton, ElDialog, ElInput, ElInputNumber, ElForm, ElFormItem, ElDatePicker, ElCheckbox, ElSelect, ElOption, ElAlert, ElMenu, ElMenuItem, ElTable, ElTableColumn, ElTag, ElEmpty, ElLink, ElDescriptions, ElDescriptionsItem, ElSlider]) app.component(component.name, component)
 app.component('AppCard', AppCard)
 app.use(router)
-router.isReady().then(() => app.mount('#app'))
+router.isReady().then(() => {
+  app.mount('#app')
+  connectIsland().catch(error => console.warn('灵动岛连接失败', error))
+  connectPet().catch(error => console.warn('桌宠连接失败', error))
+})
 

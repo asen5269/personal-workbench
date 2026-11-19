@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import Database from 'better-sqlite3'
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate'
+import { httpError as fail } from './http-error.js'
 
 // 数据备份与恢复。
 //   备份文件是一个 zip：manifest.json（来源、时间、各表行数）+ workbench.db（数据库快照）。
@@ -21,11 +22,10 @@ import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate'
 
 const NAME = /^workbench-(auto|manual|before-restore)-\d{8}-\d{6}\.zip$/
 const KEEP = { auto: 14, manual: Infinity, 'before-restore': 5 }
-// 资料库的记录必须和磁盘上的文件一致，恢复时保留当前的
-const SKIP_RESTORE = new Set(['library_items'])
+// 资料库和发布工作区的记录必须与本机素材、会话和任务一致，恢复时保留当前的，避免重放投稿
+const SKIP_RESTORE = new Set(['library_items', 'publisher_assets', 'publisher_works', 'publisher_accounts', 'publisher_jobs', 'gen_images', 'gen_videos'])
 // 至少要有其中一张表才认为是工作台的数据库
 const KNOWN = ['entries', 'notes', 'tasks', 'bookmarks']
-const fail = (code, message) => Object.assign(Error(message), { statusCode: code })
 const pad = n => String(n).padStart(2, '0')
 const stamp = d => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
 const dayOf = time => { const d = new Date(time); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` }
@@ -126,8 +126,13 @@ export function registerBackup(app, db, { directory, settings = registerSettings
       db.prepare('ATTACH DATABASE ? AS restore_src').run(temp)
       try {
         const current = new Set(tables())
+        const incoming = new Set(tables('restore_src'))
         db.transaction(() => {
-          for (const table of tables('restore_src')) {
+          // 旧备份里的主密码无法解锁后来添加的客户档案。
+          if (incoming.has('app_settings') && !incoming.has('customers') && current.has('customers')) {
+            db.exec('DELETE FROM customers; DELETE FROM customer_tags')
+          }
+          for (const table of incoming) {
             if (SKIP_RESTORE.has(table) || !current.has(table)) continue
             const source = new Set(columns('restore_src', table))
             const shared = columns('main', table).filter(c => source.has(c)).map(quote).join(',')

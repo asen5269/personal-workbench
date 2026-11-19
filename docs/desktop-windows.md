@@ -59,6 +59,6 @@ Visual C++ 可分发运行库以应用本地 DLL 方式包含于安装包，不�
 
 播放器配置目前只保存选项；Windows/macOS 音频设备监听尚未实现。此桌面封装不改变该状态。
 
-当前只产出 Windows 包。macOS 需单独准备各架构 Node、原生 npm 包、转换引擎和启动路径，使用 macOS 构建并签名公证。
+macOS 包用 `npm run desktop:mac` 在 Mac 上构建，说明见 README 的“macOS”一节。窗口结构、权限和开发注意事项见 [desktop-architecture.md](desktop-architecture.md)。
 
 

@@ -1,10 +1,7 @@
 <script setup>
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { ElTimeSelect } from 'element-plus'
-import { IconCheck, IconStar, IconStarFilled, IconCalendarEvent, IconFlag, IconRepeat, IconHash, IconX, IconTrash, IconPlus, IconListCheck, IconAlignLeft, IconClockPlay } from '@tabler/icons-vue'
-import { startFocus, focus } from '../../state/focus.js'
-import { focusOpen } from '../../state/ui.js'
-function focusOn(t) { startFocus(t); focusOpen.value = true }
+import { IconCheck, IconStar, IconStarFilled, IconCalendarEvent, IconFlag, IconRepeat, IconHash, IconX, IconTrash, IconPlus, IconListCheck, IconAlignLeft } from '@tabler/icons-vue'
 import { REPEAT_RULES, LIMITS, listNames, localDay, addDays, weekdayOf, dayLabel, repeatLabel } from '../../utils/task-rules.js'
 import { taskStore, updateTask, setDone, removeTask, useTaskClock } from '../../state/tasks.js'
 
@@ -184,7 +181,6 @@ function blurOnEnter(event) {
 
     <footer class="task-detail-foot">
       <span>创建于 {{ dateText(task.createdAt) }}<template v-if="task.doneAt"> · 完成于 {{ dateText(task.doneAt) }}</template></span>
-      <button v-if="!task.doneAt" type="button" class="task-focus" :disabled="focus.phase !== 'idle'" @click="focusOn(task)"><IconClockPlay :size="15" aria-hidden="true" />{{ focus.phase !== 'idle' && focus.taskId === task.id ? '专注中' : '专注' }}</button>
       <button type="button" class="task-delete" @click="remove"><IconTrash :size="15" aria-hidden="true" />删除</button>
     </footer>
   </article>

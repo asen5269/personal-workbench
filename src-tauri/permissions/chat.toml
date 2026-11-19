@@ -1,0 +1,3 @@
+[[permission]]
+identifier = "allow-chat"
+commands.allow = ["chat_unread", "chat_activate"]
