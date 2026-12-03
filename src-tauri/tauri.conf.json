@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "个人工作台",
+  "productName": "磨坊工作台",
   "version": "0.1.0",
   "identifier": "com.personal.workbench",
   "build": { "frontendDist": "../dist", "devUrl": "http://127.0.0.1:5173", "beforeDevCommand": "npm start" },
@@ -8,11 +8,11 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "icon": ["icons/icon.ico", "icons/icon.png"],
+    "icon": ["icons/icon.icns", "icons/icon.ico", "icons/icon.png"],
     "resources": { "../artifacts/desktop-install-resources/": "./", "../artifacts/desktop-crt/": "./" },
     "windows": {
       "webviewInstallMode": { "type": "skip" },
-      "nsis": { "compression": "none", "installMode": "currentUser", "languages": ["SimpChinese"], "displayLanguageSelector": false, "installerHooks": "../desktop/installer-hooks.nsh" }
+      "nsis": { "compression": "none", "installMode": "currentUser", "languages": ["SimpChinese"], "displayLanguageSelector": false, "installerIcon": "icons/icon.ico", "installerHooks": "../desktop/installer-hooks.nsh" }
     }
   }
 }

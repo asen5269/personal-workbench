@@ -3,7 +3,7 @@ import { computed, shallowRef } from 'vue'
 // 灵动岛活动注册中心：各模块把“怎么描述自己”和“怎么响应操作”注册进来，岛只负责展示。
 //
 // 活动（Activity）字段：
-//   id, kind('timer'|'music'|'download'|'transcribe'…), title, subtitle, detail, short(胶囊里的简短文字)
+//   id, kind('timer'|'download'|'transcribe'…), title, subtitle, detail, short(胶囊里的简短文字)
 //   status('running'|'paused'|'done'|'failed'), progress(0..1 或 null), endsAt/left/total(倒计时类)
 //   priority(越大越靠前，决定胶囊显示谁), cover, extra(某类活动专用数据)
 //   actions: [{ id, label, icon('pause'|'play'|'previous'|'next'|'open'|'cancel'), primary, reveal }]

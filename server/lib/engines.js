@@ -3,10 +3,10 @@
 // 安装时勾选或在设置页导入，解压到数据目录下的 engines/<id>/。
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, createReadStream, createWriteStream } from 'node:fs'
 import { mkdir, rm, rename, readdir, stat, readFile } from 'node:fs/promises'
 import { join, delimiter, basename } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, createHash } from 'node:crypto'
 import { dataDirectory } from './app-paths.js'
 import { findEngine } from './conversion-catalog.js'
 
@@ -24,6 +24,10 @@ export const ENGINES = [
   { id: 'asr', name: '语音转文字', vendor: 'FunASR SeACo-Paraformer（ONNX）', features: '视频、音频转文字稿和字幕，支持热词；仅普通话', env: 'WORKBENCH_ASR_PYTHON', bin: win ? 'python.exe' : 'bin/python3', also: ['models/seaco/model_quant.onnx', 'models/vad/model_quant.onnx', 'models/punc/model_quant.onnx'], dirs: { WORKBENCH_ASR_MODELS: 'models' }, lookup: 'asr' },
 ]
 const byId = Object.fromEntries(ENGINES.map(engine => [engine.id, engine]))
+// 在线引擎目录：发布在 GitHub Releases（tag 固定为 engines），每个平台一个目录文件，由 desktop/engine-catalog.js 生成。
+// 可用 WORKBENCH_ENGINE_CATALOG 指向别的地址（镜像、内网）。
+export const DEFAULT_CATALOG = `https://github.com/asen5269/personal-workbench/releases/download/engines/engines-${PLATFORM}.json`
+const ACTIVE = new Set(['downloading', 'verifying', 'installing'])
 const failure = (statusCode, message) => Object.assign(new Error(message), { statusCode })
 const complete = (engine, dir) => [engine.bin, ...(engine.also || [])].every(file => existsSync(join(dir, file)))
 
@@ -33,6 +37,8 @@ export function createEngineManager({
   packDirs = (process.env.WORKBENCH_PACK_DIRS || '').split(delimiter).filter(Boolean),
   sevenZip = process.env.WORKBENCH_7Z || '',
   env = process.env,
+  catalogUrl = process.env.WORKBENCH_ENGINE_CATALOG || DEFAULT_CATALOG,
+  fetchImpl = (...args) => fetch(...args),
 } = {}) {
   const dropDir = join(userDir, '..', 'engine-packs')
   const basePath = env.PATH || ''
@@ -114,7 +120,7 @@ export function createEngineManager({
   }
 
   function check(manifest) {
-    if (manifest?.format !== 'workbench-engine') throw failure(400, '这不是个人工作台的引擎包')
+    if (manifest?.format !== 'workbench-engine') throw failure(400, '这不是磨坊工作台的引擎包')
     const engine = byId[manifest.id]
     if (!engine) throw failure(400, `未知的引擎「${manifest.id}」，可能需要更新应用`)
     if (manifest.platform && manifest.platform !== PLATFORM) throw failure(400, `该引擎包适用于 ${manifest.platform}，本机是 ${PLATFORM}`)
@@ -182,8 +188,117 @@ export function createEngineManager({
     apply()
   }
 
+  // ── 在线下载 ──
+  // 只在用户点击时联网；目录里每个引擎带 sha256，下载完成后必须校验通过才安装。
+  let job = null
+  const secureUrl = text => {
+    const url = new URL(text)
+    const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) throw failure(502, '引擎下载地址必须是 https')
+    return url
+  }
+
+  async function catalog() {
+    let data
+    try {
+      const response = await fetchImpl(secureUrl(catalogUrl), { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(20000) })
+      if (response.status === 404) throw failure(502, '在线引擎目录尚未发布，请先使用离线引擎包')
+      if (!response.ok) throw failure(502, `获取引擎目录失败（HTTP ${response.status}）`)
+      data = await response.json()
+    } catch (error) {
+      if (error.statusCode) throw error
+      throw failure(502, '无法连接引擎下载服务，请检查网络后重试，或改用离线引擎包导入')
+    }
+    if (data?.format !== 'workbench-engine-catalog' || !Array.isArray(data.engines)) throw failure(502, '引擎目录格式不正确')
+    if (data.platform && data.platform !== PLATFORM) throw failure(502, `引擎目录适用于 ${data.platform}，本机是 ${PLATFORM}`)
+    return data.engines.flatMap(entry => {
+      const engine = byId[entry?.id]
+      if (!engine || !/^[0-9a-f]{64}$/i.test(entry.sha256 || '') || !(entry.size > 0)) return []
+      let url
+      try { url = secureUrl(new URL(entry.url || entry.file || '', catalogUrl).href).href } catch { return [] }
+      return [{ id: engine.id, name: engine.name, vendor: engine.vendor, version: String(entry.version || ''), size: Number(entry.size), sha256: entry.sha256.toLowerCase(), url }]
+    })
+  }
+
+  async function online() {
+    const entries = await catalog()
+    const installed = Object.fromEntries((await status()).filter(e => e.source === 'imported' || e.source === 'bundled').map(e => [e.id, e.version]))
+    return entries.map(({ sha256, url, ...entry }) => ({ ...entry, installed: entry.id in installed, current: installed[entry.id] === entry.version }))
+  }
+
+  const jobView = () => job && ({ id: job.id, name: job.name, state: job.state, received: job.received, total: job.total, error: job.error, version: job.version })
+
+  async function fetchPack(entry, part) {
+    let have = (await stat(part).catch(() => null))?.size || 0
+    if (have > entry.size) { await rm(part, { force: true }); have = 0 }
+    if (have === entry.size) return
+    const headers = have ? { Range: `bytes=${have}-` } : {}
+    let stall
+    const poke = () => { clearTimeout(stall); stall = setTimeout(() => job.controller.abort(failure(504, '下载长时间没有数据，已中断，可稍后继续')), 45000) }
+    try {
+      poke()
+      const response = await fetchImpl(entry.url, { headers, signal: job.controller.signal })
+      if (response.status === 416) { await rm(part, { force: true }); throw failure(502, '续传位置无效，请重新下载') }
+      if (!response.ok || !response.body) throw failure(502, `下载失败（HTTP ${response.status}）`)
+      const resumed = have > 0 && response.status === 206
+      if (!resumed) have = 0
+      const out = createWriteStream(part, { flags: resumed ? 'a' : 'w' })
+      job.received = have
+      try {
+        for await (const chunk of response.body) {
+          poke()
+          job.received += chunk.length
+          if (job.received > entry.size) throw failure(502, '下载内容超过目录标注的大小，已中断')
+          if (!out.write(chunk)) await new Promise(resolve => out.once('drain', resolve))
+        }
+      } finally { await new Promise(resolve => out.end(resolve)) }
+    } catch (error) {
+      if (job.controller.signal.aborted) throw job.controller.signal.reason?.statusCode ? job.controller.signal.reason : failure(499, '已取消下载，已下载的部分会保留，下次继续')
+      throw error.statusCode ? error : failure(502, '下载中断，已下载的部分会保留，重试时继续')
+    } finally { clearTimeout(stall) }
+  }
+
+  async function sha256(path) {
+    const hash = createHash('sha256')
+    for await (const chunk of createReadStream(path)) hash.update(chunk)
+    return hash.digest('hex')
+  }
+
+  async function runDownload(entry) {
+    const part = join(userDir, `.download-${entry.id}.part`)
+    const current = job
+    try {
+      await mkdir(userDir, { recursive: true })
+      await fetchPack(entry, part)
+      current.state = 'verifying'
+      if (await sha256(part) !== entry.sha256) { await rm(part, { force: true }); throw failure(502, '下载文件校验失败（可能损坏或被篡改），已丢弃，请重试') }
+      current.state = 'installing'
+      try { await install(part) } finally { await rm(part, { force: true }) }
+      current.state = 'done'
+    } catch (error) {
+      // 下载中断或取消时保留 .part，下次从断点继续
+      current.state = error.statusCode === 499 ? 'cancelled' : 'error'
+      current.error = error.message
+    }
+  }
+
+  async function download(id) {
+    if (job && ACTIVE.has(job.state)) throw failure(409, `正在下载「${job.name}」，请稍后再试`)
+    if (busy) throw failure(409, `正在安装「${busy}」，请稍后再试`)
+    const entry = (await catalog()).find(item => item.id === id)
+    if (!entry) throw failure(404, '在线目录里没有这个引擎')
+    job = { id: entry.id, name: entry.name, version: entry.version, state: 'downloading', received: 0, total: entry.size, error: '', controller: new AbortController() }
+    runDownload(entry)
+    return jobView()
+  }
+
+  function cancelDownload() {
+    if (job && job.state === 'downloading') job.controller.abort(failure(499, '已取消下载'))
+    return jobView()
+  }
+
   apply()
-  return { apply, status, packs, install, installLocal, remove, dropDir, userDir, get busy() { return busy } }
+  return { apply, status, packs, install, online, download, cancelDownload, downloadStatus: jobView, installLocal, remove, dropDir, userDir, get busy() { return busy } }
 }
 
 export function registerEngines(app, manager = createEngineManager()) {
@@ -213,6 +328,14 @@ export function registerEngines(app, manager = createEngineManager()) {
       } catch (error) { return send(reply, error) }
       finally { await rm(temp, { force: true }) }
     })
+    routes.get('/api/engines/online', async (req, reply) => {
+      try { return { engines: await manager.online() } } catch (error) { return send(reply, error) }
+    })
+    routes.post('/api/engines/download', async (req, reply) => {
+      try { return await manager.download(String(req.body?.id || '')) } catch (error) { return send(reply, error) }
+    })
+    routes.get('/api/engines/download', async () => ({ job: manager.downloadStatus() }))
+    routes.post('/api/engines/download/cancel', async () => ({ job: manager.cancelDownload() }))
     routes.delete('/api/engines/:id', async (req, reply) => {
       try { await manager.remove(req.params.id); return { ok: true } } catch (error) { return send(reply, error) }
     })

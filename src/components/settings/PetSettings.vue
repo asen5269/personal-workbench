@@ -102,7 +102,6 @@ onMounted(load)
       <el-form-item label="联动">
         <div class="pet-reacts">
           <ElCheckbox v-model="petSettings.react.reminders">待办和倒数日提醒冒气泡</ElCheckbox>
-          <ElCheckbox v-model="petSettings.react.music">放歌时跟着摇摆</ElCheckbox>
           <ElCheckbox v-model="petSettings.react.jobs">后台任务完成时报喜</ElCheckbox>
         </div>
       </el-form-item>

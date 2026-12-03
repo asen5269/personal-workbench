@@ -10,7 +10,6 @@ import { registerEntries } from '../server/lib/entries.js'
 import { registerTasks, upgradeTasks } from '../server/lib/tasks.js'
 import { registerNotes } from '../server/lib/notes.js'
 import { registerCountdowns } from '../server/lib/countdowns.js'
-import { registerSearch } from '../server/lib/search.js'
 import { registerFeeds, parseFeed } from '../server/lib/feeds.js'
 import { nextDate, describe, occurrencesBetween, sortCountdowns } from '../src/utils/countdown.js'
 import { monthlyCost, nextCharge, priceLabel } from '../src/utils/money.js'
@@ -28,7 +27,6 @@ async function server() {
   registerTasks(app, db)
   registerEntries(app, db, settings)
   registerCountdowns(app, db)
-  registerSearch(app, db)
   registerPersonal(app, db, settings)
   registerFeeds(app, db, { fetchText: async () => '<rss><channel><title>测试源</title><item><title>第一条</title><link>https://example.com/1</link></item></channel></rss>' })
   const backup = registerBackup(app, db, { directory: join(directory, 'backups'), settings, afterRestore: () => upgradeTasks(db), auto: false })
@@ -93,20 +91,6 @@ test('once a master password is set, plaintext passwords are refused', async () 
   } finally { await close() }
 })
 
-test('search finds content across modules but never passwords', async () => {
-  const { call, close } = await server()
-  try {
-    await call('POST', '/api/entries', { name: 'Cloudflare', tags: ['云服务'], fields: [{ id: 'u', label: '账号', kind: 'text', value: 'me@example.com' }, { id: 'p', label: '密码', kind: 'secret', value: 'secretword' }] })
-    await call('POST', '/api/tasks', { title: '续费 Cloudflare 域名' })
-    await call('PUT', '/api/notes/n1', { id: 'n1', title: '部署笔记', content: '<p>先在 <b>Cloudflare</b> 配置 DNS</p>', category: '工作' })
-    await call('POST', '/api/countdowns', { title: 'Cloudflare 年费', date: '2026-12-01', repeat: 'yearly' })
-    const { body } = await call('GET', '/api/search?q=cloudflare')
-    assert.deepEqual(body.groups.map(g => g.kind), ['task', 'note', 'entry', 'countdown'])
-    assert.match(body.groups[1].items[0].detail, /Cloudflare 配置 DNS/)
-    assert.deepEqual((await call('GET', '/api/search?q=secretword')).body.groups, [])
-  } finally { await close() }
-})
-
 test('countdowns and feeds validate input', async () => {
   const { call, close } = await server()
   try {
@@ -156,18 +140,18 @@ test('money: cycles, currencies and next charge', () => {
 test('overview layout drops unknown cards and adds new ones', () => {
   const layout = normalizeLayout({ v: 2, strip: [], left: ['notes', 'ghost', 'notes'], right: ['tasks'], bottom: [], hidden: ['hub'] })
   assert.deepEqual(layout.left, ['websearch', 'notes'])
-  assert.deepEqual(layout.strip, ['feed'])
+  assert.deepEqual(layout.strip, ['media', 'feed'])
   assert.deepEqual(layout.right, ['snippets', 'knowledge', 'tools', 'tasks'])
   assert.deepEqual(layout.hidden, ['hub', 'habits', 'countdown'])
   // 最早的布局没有小卡片区：原来在左右列的小卡片挪进去（习惯打卡、倒数日随后被默认隐藏；已移除的番茄专注会被丢掉），原本隐藏的保持隐藏
   const old = normalizeLayout({ left: ['tasks', 'habits', 'notes', 'feed'], right: ['countdown', 'tools'], bottom: ['hub'], hidden: ['focus'] })
-  assert.deepEqual(old.strip, ['notes', 'feed'])
+  assert.deepEqual(old.strip, ['media', 'notes', 'feed'])
   assert.deepEqual(old.left, ['websearch', 'tasks'])
   assert.deepEqual(old.right, ['snippets', 'knowledge', 'tools'])
   assert.deepEqual(old.hidden, ['habits', 'countdown'])
   // 上一版已有小卡片区：信息流接到后面，习惯打卡和倒数日被放进「不显示」，番茄专注被丢掉
   const v1 = normalizeLayout({ strip: ['focus', 'habits', 'notes', 'countdown'], left: ['websearch', 'tasks', 'feed'], right: ['snippets'], bottom: ['hub'], hidden: [] })
-  assert.deepEqual(v1.strip, ['notes', 'feed'])
+  assert.deepEqual(v1.strip, ['notes', 'media', 'feed'])
   assert.deepEqual(v1.left, ['websearch', 'tasks'])
   assert.deepEqual(v1.hidden, ['habits', 'countdown'])
   assert.equal(v1.v, 3)
@@ -207,7 +191,6 @@ test('habits, snippets and wallpaper endpoints', async () => {
     const snippet = (await call('POST', '/api/snippets', { title: '发票抬头', content: '某某科技有限公司\n税号 123' })).body
     await call('POST', `/api/snippets/${snippet.id}/use`)
     assert.equal((await call('GET', '/api/snippets')).body[0].uses, 1)
-    assert.equal((await call('GET', '/api/search?q=税号')).body.groups[0].kind, 'snippet')
 
     assert.equal((await call('GET', '/api/wallpaper')).status, 404)
     const png = Buffer.from('89504e470d0a1a0a', 'hex')
@@ -260,10 +243,6 @@ test('entries: free-form fields, tags, favorites and legacy records', async () =
     entry = (await call('GET', '/api/entries')).body.find(e => e.id === id)
     assert.equal(entry.favorite, undefined)
     assert.equal(entry.fields.length, 2, '切换收藏不动其他内容')
-    const search = (await call('GET', '/api/search?q=openai')).body.groups.find(g => g.kind === 'entry')
-    assert.equal(search.items[0].title, 'OpenAI')
-    assert.equal((await call('GET', '/api/search?q=sk-test')).body.groups.length, 0, '不搜密码字段')
-    assert.equal((await call('GET', '/api/search?q=工作')).body.groups[0].items[0].id, id, '能搜标签')
 
     // 旧格式（账号订阅 / 服务器）的记录会被转成自由字段
     db.prepare("INSERT INTO entries (type,data) VALUES ('server', ?)").run(JSON.stringify({ name: 'ECS', host: '10.0.0.8', password: 'pw', key: 'ssh-rsa', price: 99, cycle: 'month', renewal: '2027-02-01', notes: '旧备注' }))

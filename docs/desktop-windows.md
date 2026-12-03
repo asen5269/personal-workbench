@@ -45,9 +45,25 @@ artifacts/release/
 
 `prepare-windows.js` 从开发机提取 Node 和后端用到的生产 npm 包；`prepare-engines.js` 从 Scoop 提取 FFmpeg、Pandoc、LibreOffice（去掉帮助文档），以及 `.venv-pdf` 对应的完整 Python 运行时和 PDF 包（去掉 Tk、测试、pip 等）。不会把虚拟环境启动器作为可移植 Python。构建机器需要这些来源；用户安装后不需要配置 PATH 或自行安装它们。
 
-Windows 安装程序内置 WebView2 离线安装器。目标 Windows 10/11 x64。联网解析、在线曲库和天气仍需要网络；没有在线平台授权或资源可用性保证。
+Windows 安装程序内置 WebView2 离线安装器。目标 Windows 10/11 x64。联网解析和天气仍需要网络；没有在线平台授权或资源可用性保证。
 
 Visual C++ 可分发运行库以应用本地 DLL 方式包含于安装包，不要求目标机安装开发工具。核心包不含引擎；全部引擎安装后需预留数 GB 空间；本版本未配置发布者代码签名证书。
+
+## 在线下载引擎
+
+设置 → 转换引擎 → “在线获取”：只在点击时联网，读取 GitHub Release（tag `engines`）里当前平台的目录 `engines-<platform>.json`，列出未安装或有新版本的引擎。下载在后台进行，显示进度，可取消；中断后重试从断点继续。下载完成后先校验目录里的 SHA-256，通过才解压安装，不一致则丢弃。目录里的下载地址必须是 https。
+
+发布流程（每个平台各做一次，目录文件按平台分开，互不覆盖）：
+
+```bash
+npm run desktop:engines          # 生成 artifacts/release/engines/*.wbpack
+npm run desktop:catalog          # 生成 artifacts/release/engine-assets/（引擎包硬链接 + 目录），可只传需要的 id
+# 按脚本末尾打印的 gh release create / upload 命令上传
+```
+
+GitHub Release 单个文件上限 2GB，目前最大的 asr 约 650MB。想换镜像或内网地址，设置环境变量 `WORKBENCH_ENGINE_CATALOG` 指向别处的目录文件，目录里的 `file`（或 `url`）按该地址解析。
+
+注意：目录和引擎包都来自同一个源，SHA-256 只能防下载损坏，不能防源本身被替换；公开发行前建议给目录加签名。国内访问 GitHub 大文件可能很慢，下载失败时仍可用离线引擎包导入。
 
 ## 数据
 

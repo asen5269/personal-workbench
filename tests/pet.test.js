@@ -108,17 +108,14 @@ test('走路、下落和地面', () => {
 })
 
 test('动作优先级和素材选择', () => {
-  const base = { base: 'walk', dragging: false, falling: false, happy: false, manualSleep: false, dancing: false }
+  const base = { base: 'walk', dragging: false, falling: false, happy: false, manualSleep: false }
   assert.equal(resolveMode(base), 'walk')
-  assert.equal(resolveMode({ ...base, dancing: true }), 'dance')
-  assert.equal(resolveMode({ ...base, dancing: true, manualSleep: true }), 'sleep')
-  assert.equal(resolveMode({ ...base, base: 'sleep', dancing: true }), 'dance')
+  assert.equal(resolveMode({ ...base, manualSleep: true }), 'sleep')
   assert.equal(resolveMode({ ...base, happy: true, manualSleep: true }), 'happy')
   assert.equal(resolveMode({ ...base, dragging: true, happy: true }), 'drag')
   // 鼠标停在身上：走路暂停成待机，其他动作不受影响
   assert.equal(resolveMode({ ...base, hovered: true }), 'idle')
   assert.equal(resolveMode({ ...base, base: 'sleep', hovered: true }), 'sleep')
-  assert.equal(resolveMode({ ...base, hovered: true, dancing: true }), 'dance')
   const slots = { idle: { url: 'i' }, walk: { url: 'w' } }
   assert.equal(pickAsset(slots, 'walk').url, 'w')
   assert.equal(pickAsset(slots, 'sleep').url, 'i')
@@ -147,11 +144,11 @@ test('尺寸、序列帧比例和翻转', () => {
 })
 
 test('只有亲眼看着结束的后台任务才报喜', () => {
-  const previous = new Map([['image:1', 'running'], ['video:2', 'done'], ['music', 'running'], ['publish:3', 'running']])
+  const previous = new Map([['image:1', 'running'], ['video:2', 'done'], ['notice:1', 'running'], ['publish:3', 'running']])
   const list = [
     { id: 'image:1', kind: 'image', status: 'done', subtitle: '已生成 2 张' },
     { id: 'video:2', kind: 'video', status: 'done' },
-    { id: 'music', kind: 'music', status: 'done' },
+    { id: 'notice:1', kind: 'notice', status: 'done' },
     { id: 'publish:3', kind: 'publish', status: 'failed', subtitle: '登录失效' },
     { id: 'image:4', kind: 'image', status: 'done' },
   ]

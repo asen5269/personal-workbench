@@ -40,12 +40,16 @@
       StrCpy $R5 "文档结构转换（Pandoc，Markdown/HTML/EPUB 互转）"
     ${ElseIf} $R4 == "pdf-word"
       StrCpy $R5 "PDF 转 Word（Python + pdf2docx）"
+    ${ElseIf} $R4 == "asr"
+      StrCpy $R5 "语音转文字（FunASR SeACo-Paraformer 离线模型）"
     ${EndIf}
     MessageBox MB_YESNO|MB_ICONQUESTION "发现离线引擎包：$\r$\n$\r$\n$R5$\r$\n$\r$\n现在安装吗？以后也可以在“设置 → 转换引擎”中导入。" /SD IDYES IDNO wb_engine_next
     DetailPrint "正在安装引擎：$R5…"
     RMDir /r "$INSTDIR\payload\engines\$R4"
-    ExecWait '"$INSTDIR\unpack\7z.exe" x "$R0\$R3" -o"$INSTDIR\payload\engines\$R4" -y -bd -bso0' $R6
-    ${If} $R6 != 0
+    ; nsExec 不弹出控制台窗口；失败时返回 "error" 或非 0 退出码
+    nsExec::Exec '"$INSTDIR\unpack\7z.exe" x "$R0\$R3" -o"$INSTDIR\payload\engines\$R4" -y -bd -bso0'
+    Pop $R6
+    ${If} $R6 S!= "0"
       RMDir /r "$INSTDIR\payload\engines\$R4"
       MessageBox MB_ICONEXCLAMATION "引擎 $R5 安装失败（错误 $R6），应用其余功能不受影响，可稍后在设置中重新导入。" /SD IDOK
     ${EndIf}
@@ -58,12 +62,31 @@
 
 !macro NSIS_HOOK_POSTINSTALL
   DetailPrint "正在解压内置运行环境…"
-  ExecWait '"$INSTDIR\unpack\7z.exe" x "$INSTDIR\payload.7z" -o"$INSTDIR\payload" -y -bd -bso0' $0
-  ${If} $0 != 0
+  nsExec::Exec '"$INSTDIR\unpack\7z.exe" x "$INSTDIR\payload.7z" -o"$INSTDIR\payload" -y -bd -bso0'
+  Pop $0
+  ${If} $0 S!= "0"
     MessageBox MB_ICONSTOP "运行环境解压失败（错误 $0），请重新安装。"
     Abort
   ${EndIf}
   Delete "$INSTDIR\payload.7z"
+  ; 解压随安装包内置的离线引擎（单文件内置版：自动安装，无需额外目录与手动确认）
+  FindFirst $R2 $R3 "$INSTDIR\bundled-engines\*.wbpack"
+  wb_bundled_loop:
+    StrCmp $R3 "" wb_bundled_done
+    StrCpy $R4 $R3 -7
+    DetailPrint "正在安装内置引擎：$R4…"
+    RMDir /r "$INSTDIR\payload\engines\$R4"
+    nsExec::Exec '"$INSTDIR\unpack\7z.exe" x "$INSTDIR\bundled-engines\$R3" -o"$INSTDIR\payload\engines\$R4" -y -bd -bso0'
+    Pop $R6
+    ${If} $R6 S!= "0"
+      RMDir /r "$INSTDIR\payload\engines\$R4"
+      MessageBox MB_ICONEXCLAMATION "内置引擎 $R4 解压失败（错误 $R6），应用其余功能不受影响。" /SD IDOK
+    ${EndIf}
+    FindNext $R2 $R3
+    Goto wb_bundled_loop
+  wb_bundled_done:
+  FindClose $R2
+  RMDir /r "$INSTDIR\bundled-engines"
   !insertmacro WB_INSTALL_ENGINE_PACKS
 !macroend
 

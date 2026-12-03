@@ -16,14 +16,14 @@ html[data-theme^="glass"] .shell > aside {
   box-shadow: var(--glass-edge), 0 10px 40px rgb(40 52 90 / .08);
 }
 
-/* 主区域与顶栏：很薄的一层底色 + 重模糊，壁纸的颜色透出来 */
-html[data-theme^="glass"].has-wallpaper :is(.workspace-content > main, .workspace-content > .workspace-header) {
+/* 主区域与顶栏：很薄的一层底色 + 重模糊，壁纸的颜色透出来（画布页面单独处理无白边） */
+html[data-theme^="glass"].has-wallpaper :is(.workspace-content > main:not(.is-canvas-main), .workspace-content > .workspace-header) {
   background: color-mix(in srgb, var(--color-page) 24%, transparent);
   -webkit-backdrop-filter: blur(30px) saturate(160%);
   backdrop-filter: blur(30px) saturate(160%);
   box-shadow: var(--glass-edge);
 }
-html[data-theme="glass-night"].has-wallpaper :is(.workspace-content > main, .workspace-content > .workspace-header) {
+html[data-theme="glass-night"].has-wallpaper :is(.workspace-content > main:not(.is-canvas-main), .workspace-content > .workspace-header) {
   background: color-mix(in srgb, var(--color-page) 52%, transparent);
 }
 html[data-theme="glass-night"].has-wallpaper body::before {

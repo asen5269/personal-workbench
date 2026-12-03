@@ -90,11 +90,11 @@ test('每个动作做好就能看到；连接中断的动作给出中文提示',
   let during
   for (let i = 0; i < 300; i++) {
     during = (await app.inject(`/api/pet-studio/jobs/${id}`)).json()
-    if (during.status !== 'running' || Object.keys(during.outputs).length >= 5) break
+    if (during.status !== 'running' || Object.keys(during.outputs).length >= 4) break
     await new Promise(resolve => setTimeout(resolve, 10))
   }
   assert.equal(during.status, 'running')
-  assert.deepEqual(Object.keys(during.outputs).sort(), ['dance', 'drag', 'happy', 'idle', 'walk'])
+  assert.deepEqual(Object.keys(during.outputs).sort(), ['drag', 'happy', 'idle', 'walk'])
   const job = await finish(app, id)
   assert.equal(job.status, 'done')
   assert.equal(job.outputs.sleep.frames, 10)
@@ -110,7 +110,7 @@ test('每个动作做好就能看到；连接中断的动作给出中文提示',
   assert.equal(broken.steps.find(step => step.key === 'compose').status, 'done')
 })
 
-test('说一句话：生成 6 个动作，换上桌宠', async t => {
+test('说一句话：生成 5 个动作，换上桌宠', async t => {
   const provider = mockProvider()
   const { app } = await setup(t, provider)
 
@@ -123,13 +123,13 @@ test('说一句话：生成 6 个动作，换上桌宠', async t => {
 
   const job = await finish(app, started.json().id)
   assert.equal(job.status, 'done', job.error)
-  assert.deepEqual(Object.keys(job.outputs).sort(), ['dance', 'drag', 'happy', 'idle', 'sleep', 'walk'])
+  assert.deepEqual(Object.keys(job.outputs).sort(), ['drag', 'happy', 'idle', 'sleep', 'walk'])
   // 走路 12 帧（一张 4×3 的图），自动排成 24 帧/秒的一秒循环；待机、睡觉还是 4 帧宫格
   assert.deepEqual([job.outputs.idle.frames, job.outputs.walk.frames, job.outputs.sleep.frames, job.outputs.happy.frames], [14, 24, 10, 1])
   assert.equal(job.outputs.walk.fps, 24)
   assert.equal(provider.calls.find(call => call.prompt.includes('TWELVE')).size, '2368x1776')
   // 第一张文字生成，其余都以图改图保持同一个角色；Key 不写进记录
-  assert.equal(provider.calls.length, 8)
+  assert.equal(provider.calls.length, 7)
   assert.equal(provider.calls[0].edit, false)
   assert.ok(provider.calls.slice(1).every(call => call.edit))
   assert.ok(provider.calls.every(call => call.auth === 'Bearer sk-test-secret'))
@@ -182,8 +182,8 @@ test('上传照片；宫格画不出来时用静态图代替', async t => {
   assert.equal(job.status, 'done')
   assert.ok(provider.calls[0].edit)
   assert.match(provider.calls[0].prompt, /reference photo/)
-  // 待机、睡觉宫格各试 2 次；走路试 12 帧 2 次 + 4 帧 1 次；然后放弃。再加 1 张形象 + 4 张静态
-  assert.equal(provider.calls.length, 12)
+  // 待机、睡觉宫格各试 2 次；走路试 12 帧 2 次 + 4 帧 1 次；然后放弃。再加 1 张形象 + 3 张静态
+  assert.equal(provider.calls.length, 11)
   assert.ok(provider.calls.some(call => call.prompt.startsWith('IMPORTANT')))
   assert.deepEqual([job.outputs.idle.frames, job.outputs.walk.frames, job.outputs.sleep.frames], [1, 1, 1])
   assert.ok(job.steps.find(step => step.key === 'walkGrid').warn)

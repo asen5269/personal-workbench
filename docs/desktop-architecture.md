@@ -37,8 +37,8 @@ pet.html + src/pet.js         桌宠页面入口
 
 数据流：
 
-- **主窗口 → 灵动岛 / 桌宠**：主窗口把要显示的东西（活动、提醒、音乐、桌宠素材版本号）用 `*_publish` 交给 Rust。Rust 校验长度和格式后，用 `emit_to` 转给对应窗口。灵动岛和桌宠窗口不直接请求业务接口，只显示主窗口给的数据。
-- **灵动岛 / 桌宠 → 主窗口**：用户的操作走 `island_action` / `pet_action`。Rust 只放行白名单里的操作：`open`、`music-open`、`quit`、`go:<路由名>`、`refresh-tasks`、`track-transcribe:<任务编号>`。之后发 `island-action` / `pet-action` 给主窗口执行。只有“打开某处”这类操作才把主窗口带到前台。
+- **主窗口 → 灵动岛 / 桌宠**：主窗口把要显示的东西（活动、提醒、桌宠素材版本号）用 `*_publish` 交给 Rust。Rust 校验长度和格式后，用 `emit_to` 转给对应窗口。灵动岛和桌宠窗口不直接请求业务接口，只显示主窗口给的数据。
+- **灵动岛 / 桌宠 → 主窗口**：用户的操作走 `island_action` / `pet_action`。Rust 只放行白名单里的操作：`open`、`quit`、`go:<路由名>`、`refresh-tasks`、`track-transcribe:<任务编号>`。之后发 `island-action` / `pet-action` 给主窗口执行。只有“打开某处”这类操作才把主窗口带到前台。
 - **新增命令**时要同时改三处：
   1. `permissions/*.toml` 里加权限。
   2. 在 `grant_access` 里给对应窗口放开。

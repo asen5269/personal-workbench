@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
@@ -169,4 +169,151 @@ test('draft queues retain mode and unsupported mixed accounts cannot trigger pub
   const job=(await e.list()).jobs.find(j=>j.action==='publish')
   assert.equal(job.mode,'draft')
   assert.equal(job.status,'draft')
+})
+
+test('Chrome safe-fill mode works for Douyin and WeChat Channels without Python engine and supports manual publish confirmation', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'workbench-publisher-cdp-'))
+  const db = new Database(':memory:'), app = Fastify()
+  const calls = []
+  const runtime = {
+    status: async () => ({ ready: false, chromeFill: { ready: true, browser: '/fake/chrome', platforms: ['douyin', 'tencent'] } }),
+    install: async () => {},
+    execute: async job => {
+      calls.push(job)
+      return job.action === 'publish'
+        ? { status: 'filled', message: '已在 Chrome 填好表单，请亲手点击发布' }
+        : { status: 'ready', message: 'Chrome 登录有效' }
+    },
+  }
+  registerPublisher(app, db, { directory, runtime, maxAssetSize: 50 })
+  await app.ready()
+  t.after(async () => { await app.close(); db.close(); await rm(directory, { recursive: true, force: true }) })
+  const send = async (method, url, payload) => {
+    const r = await app.inject({ method, url: '/api/publisher' + url, payload })
+    return { code: r.statusCode, data: r.json() }
+  }
+  const wait = async () => {
+    for (let i = 0; i < 100; i++) {
+      const jobs = (await send('GET', '')).data.jobs
+      if (!jobs.some(j => ['queued', 'running', 'submitting', 'waiting_user'].includes(j.status))) return
+      await new Promise(r => setTimeout(r, 5))
+    }
+    throw Error('queue did not finish')
+  }
+
+  const dy = (await send('POST', '/accounts', { platform: 'douyin', name: '抖音主号' })).data
+  const wx = (await send('POST', '/accounts', { platform: 'tencent', name: '视频号主号' })).data
+  const xhs = (await send('POST', '/accounts', { platform: 'xiaohongshu', name: '小红书' })).data
+  const video = (await app.inject({ method: 'POST', url: '/api/publisher/assets?name=demo.mp4', headers: { 'content-type': 'application/octet-stream' }, payload: Buffer.from('mp4') })).json()
+  const work = (await send('POST', '/works', { kind: 'video', title: '测试视频', description: '内容简介', tags: ['测试'], assets: [video.id] })).data
+
+  // 无 Python 引擎时，抖音/视频号可直接走 Chrome 登录
+  assert.equal((await send('POST', '/accounts/' + dy.id + '/login', {})).code, 202)
+  await wait()
+  assert.equal(calls.at(-1).driver, 'chrome')
+
+  // 不支持安全填表的平台应被拦截
+  const bad = await send('POST', '/works/' + work.id + '/publish', { accounts: [xhs.id], mode: 'fill' })
+  assert.equal(bad.code, 400)
+  assert.match(bad.data.error, /暂不支持安全填表/)
+
+  // 抖音 + 视频号（即便视频号尚未预先 check）均可直接发起安全填表
+  const ok = await send('POST', '/works/' + work.id + '/publish', { accounts: [dy.id, wx.id], mode: 'fill' })
+  assert.equal(ok.code, 202)
+  await wait()
+
+  const list = (await send('GET', '')).data
+  const fillJobs = list.jobs.filter(j => j.action === 'publish')
+  assert.equal(fillJobs.length, 2)
+  assert.ok(fillJobs.every(j => j.status === 'filled' && j.mode === 'fill'))
+  assert.equal(list.accounts.find(a => a.id === wx.id).status, 'ready')
+
+  // 用户在 Chrome 手动点击发布后，可在发布中心确认已发布
+  const resolved = await send('POST', '/jobs/' + fillJobs[0].id + '/resolve', { status: 'published' })
+  assert.equal(resolved.code, 200)
+  assert.equal((await send('GET', '')).data.jobs.find(j => j.id === fillJobs[0].id).status, 'published')
+})
+
+test('account metrics sync persists followers, history and video stats and cleans up on account deletion', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'workbench-publisher-metrics-'))
+  const db = new Database(':memory:'), app = Fastify()
+  const runtime = {
+    status: async () => ({ ready: false, chromeFill: { ready: true, browser: '/fake/chrome', platforms: ['douyin', 'tencent'] } }),
+    install: async () => {},
+    execute: async job => ({
+      status: 'ready',
+      message: '已同步数据',
+      metrics: {
+        followers: job.account.platform === 'douyin' ? 12340 : 560,
+        history: [{ day: '2026-11-23', followers: 540, gain: 25, loss: 5 }],
+        items: [{ id: 'v1', title: '测试视频1', url: 'https://www.douyin.com/video/1', publishedAt: '2026-11-24T10:00:00Z', views: 8800, likes: 320, comments: 45, favorites: 90, shares: 18 }],
+      },
+    }),
+  }
+  registerPublisher(app, db, { directory, runtime, maxAssetSize: 50 })
+  await app.ready()
+  t.after(async () => { await app.close(); db.close(); await rm(directory, { recursive: true, force: true }) })
+  const send = async (method, url, payload) => {
+    const r = await app.inject({ method, url: '/api/publisher' + url, payload })
+    return { code: r.statusCode, data: r.json() }
+  }
+  const wait = async () => {
+    for (let i = 0; i < 100; i++) {
+      const jobs = (await send('GET', '')).data.jobs
+      if (!jobs.some(j => ['queued', 'running', 'submitting', 'waiting_user'].includes(j.status))) return
+      await new Promise(r => setTimeout(r, 5))
+    }
+    throw Error('queue did not finish')
+  }
+
+  const dy = (await send('POST', '/accounts', { platform: 'douyin', name: '抖音主号' })).data
+  const wx = (await send('POST', '/accounts', { platform: 'tencent', name: '视频号主号' })).data
+
+  assert.equal((await send('POST', '/metrics/sync', {})).code, 202)
+  await wait()
+
+  const summary = (await send('GET', '/metrics')).data
+  assert.equal(summary.totals.followers, 12900)
+  assert.equal(summary.totals.views, 17600)
+  assert.equal(summary.items.length, 2)
+  assert.equal((await send('GET', '')).data.accounts.find(a => a.id === dy.id).followers, 12340)
+
+  assert.equal((await send('DELETE', '/accounts/' + dy.id)).code, 200)
+  const afterDelete = (await send('GET', '/metrics')).data
+  assert.equal(afterDelete.totals.followers, 560)
+  assert.equal(afterDelete.items.length, 1)
+  assert.equal(afterDelete.accounts.find(a => a.id === wx.id).history.length >= 1, true)
+})
+
+test('linked local asset references original path without copying and preserves original file on delete', async t => {
+  const { app, directory, send } = await setup(t)
+  const externalDir = await mkdtemp(join(tmpdir(), 'workbench-external-'))
+  t.after(() => rm(externalDir, { recursive: true, force: true }))
+  const originFile = join(externalDir, 'my-video.mp4')
+  await writeFile(originFile, Buffer.from('fake-mp4-data'))
+
+  const linked = await send('POST', '/assets/link', { path: originFile })
+  assert.equal(linked.code, 200)
+  assert.equal(linked.data.name, 'my-video.mp4')
+  assert.equal(linked.data.type, 'video')
+  assert.equal(linked.data.source_path, originFile)
+
+  // 未拷贝到内部 assets 目录
+  const copied = await stat(join(directory, 'assets', linked.data.id + '.mp4')).catch(() => null)
+  assert.equal(copied, null)
+
+  // 重复关联同一路径复用原记录
+  const linkedAgain = await send('POST', '/assets/link', { path: originFile })
+  assert.equal(linkedAgain.code, 200)
+  assert.equal(linkedAgain.data.id, linked.data.id)
+
+  // 可直接读取原文件内容
+  const fetched = await app.inject({ method: 'GET', url: '/api/publisher/assets/' + linked.data.id })
+  assert.equal(fetched.statusCode, 200)
+  assert.equal(fetched.body, 'fake-mp4-data')
+
+  // 删除素材记录后，原文件完好保留
+  const del = await send('DELETE', '/assets/' + linked.data.id)
+  assert.equal(del.code, 200)
+  assert.equal((await stat(originFile)).isFile(), true)
 })

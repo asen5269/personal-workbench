@@ -4,7 +4,7 @@
 // 主窗口发来的提醒和任务完成消息以气泡显示，点气泡回到主窗口对应的页面；右键是系统菜单。
 // 和灵动岛一样，把文件拖到桌宠身上会在它头顶展开“资料库 / 回收站”两个落点。
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { IconFolder, IconTrash } from '@tabler/icons-vue'
+import { IconFolder, IconTrash, IconPhotoScan, IconSparkles } from '@tabler/icons-vue'
 import {
   PET_SPEEDS, assetBox, chooseNext, displayHeight, clampSize, fall, floorY, pickAsset, resolveMode, shouldFlip, stepToward, walkRange,
 } from '../utils/pet-brain.js'
@@ -15,7 +15,7 @@ const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent)
 const bridge = window.__TAURI__
 const invoke = (command, args) => bridge ? bridge.core.invoke(command, args) : Promise.reject(new Error('不在桌面端'))
 
-const settings = reactive({ enabled: false, size: 96, walk: true, speed: 'normal', facing: 'right', dancing: false, assets: 0, theme: 'light' })
+const settings = reactive({ enabled: false, size: 96, walk: true, speed: 'normal', facing: 'right', assets: 0, theme: 'light' })
 const slots = ref({})
 const naturals = reactive({})
 const area = ref(null)
@@ -35,7 +35,7 @@ const cleanup = []
 
 const mode = computed(() => resolveMode({
   base: plan.mode, dragging: dragging.value, falling: falling.value, happy: happyUntil.value > now.value,
-  manualSleep: manualSleep.value, dancing: settings.dancing, hovered: hovered.value || !!drop.value || menuOpen.value,
+  manualSleep: manualSleep.value, hovered: hovered.value || !!drop.value || menuOpen.value,
 }))
 const asset = computed(() => pickAsset(slots.value, mode.value))
 const box = computed(() => {
@@ -126,7 +126,7 @@ function tick() {
   const t = now.value
   if (plan.mode === 'walk' && !settings.walk) rest(3000)
   if (plan.mode !== 'walk' && t >= plan.until && !manualSleep.value && mode.value !== 'happy') {
-    const next = chooseNext({ walk: settings.walk && !settings.dancing, quietFor: t - lastInteraction, x: pos.x, range: range() })
+    const next = chooseNext({ walk: settings.walk, quietFor: t - lastInteraction, x: pos.x, range: range() })
     Object.assign(plan, { mode: next.mode, until: t + next.duration, target: next.target ?? null })
     if (next.mode === 'walk') heading.value = next.target < pos.x ? 'left' : 'right'
   }
@@ -208,19 +208,30 @@ function onBubble(item) {
 // ---------- 拖入文件 ----------
 // Rust 把拖放事件转成 pet-drag：enter / over / drop / leave，位置是页面里的 CSS 像素。
 // 直接放到落点上就执行；放在桌宠身上则先收下，再点落点选择去处。
-const DROP_TARGETS = [
+const BASE_DROP_TARGETS = [
   { id: 'library', title: '资料库', hint: '存一份副本', icon: IconFolder },
   { id: 'trash', title: '回收站', hint: '可在系统里还原', icon: IconTrash },
 ]
+const IMAGE_FILE = /\.(png|jpe?g|webp|gif|bmp|avif)$/i
+const IMAGE_DROP_TARGETS = [
+  { id: 'reverse', title: '反推提示词', hint: '看图写提示词', icon: IconPhotoScan },
+  { id: 'generate', title: '去生图', hint: '作为参考图', icon: IconSparkles },
+]
+const dropTargets = computed(() => {
+  const paths = drop.value?.paths || []
+  return paths.length >= 1 && paths.every(p => IMAGE_FILE.test(p)) ? [...IMAGE_DROP_TARGETS, ...BASE_DROP_TARGETS] : BASE_DROP_TARGETS
+})
 const fileName = path => String(path).split(/[\\/]/).pop()
+const hoverLabels = { trash: '移到回收站', library: '存进资料库', reverse: '反推提示词', generate: '去生图' }
+const busyLabels = { trash: '正在移到回收站…', library: '正在保存到资料库…', reverse: '正在打开反推提示词…', generate: '正在打开图片生成…' }
 const dropCaption = computed(() => {
   const d = drop.value
   if (!d) return ''
   const paths = d.paths || []
   const summary = paths.length > 1 ? `${fileName(paths[0])} 等 ${paths.length} 个` : fileName(paths[0] || '')
-  if (d.phase === 'hover') return d.hover ? `松手${d.hover === 'trash' ? '移到回收站' : '存进资料库'}` : '拖到上面选一个去处'
+  if (d.phase === 'hover') return d.hover ? `松手${hoverLabels[d.hover] || '处理'}` : '拖到上面选一个去处'
   if (d.phase === 'staged') return `收到 ${summary}，点一个去处`
-  if (d.phase === 'busy') return d.hover === 'trash' ? '正在移到回收站…' : '正在保存到资料库…'
+  if (d.phase === 'busy') return busyLabels[d.hover] || '正在处理…'
   return d.message
 })
 
@@ -277,6 +288,16 @@ async function runDrop(target) {
       const saved = data.imported?.length || 0, bad = data.failed || []
       failed = !saved
       message = saved ? `已存进资料库 ${saved} 个${bad.length ? `，${bad.length} 个失败` : ''}` : `保存失败：${bad[0]?.error || '未知原因'}`
+    } else if (target === 'reverse' || target === 'generate') {
+      const paths = target === 'reverse' ? d.paths.slice(0, 1) : d.paths.slice(0, 5)
+      const response = await fetch('/api/images/drop-stage', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Workbench-Drop': '1' },
+        body: JSON.stringify({ paths }),
+      })
+      const staged = await response.json().catch(() => ({}))
+      if (!response.ok || !staged.id) throw Error(staged.error || '读取图片失败')
+      await invoke('pet_action', { bubble: `drop-image:${target}:${staged.id}` })
+      message = target === 'reverse' ? '已填入反推提示词' : `已带入图片生成（${staged.count} 张）`
     } else {
       const data = await invoke('pet_trash', { paths: d.paths })
       failed = !data.trashed
@@ -312,7 +333,7 @@ function apply(state) {
   Object.assign(settings, {
     enabled: state.enabled === true, size: clampSize(state.size), walk: state.walk !== false,
     speed: PET_SPEEDS[state.speed] ? state.speed : 'normal', facing: state.facing === 'left' ? 'left' : 'right',
-    dancing: state.dancing === true, assets: Number(state.assets) || 0, theme: state.theme === 'dark' ? 'dark' : 'light',
+    assets: Number(state.assets) || 0, theme: state.theme === 'dark' ? 'dark' : 'light',
   })
   if (settings.assets !== assets) loadAssets()
   if (settings.enabled) readScreen()
@@ -365,7 +386,7 @@ watch(() => bubbles.value.length, () => requestAnimationFrame(sendHit))
     <Transition name="pet-bubble">
       <div v-if="drop" ref="dropEl" class="pet-drop" :class="'is-' + drop.phase" :style="{ bottom: box.height + 8 + 'px' }">
         <div class="pet-drop-grid">
-          <button v-for="target in DROP_TARGETS" :key="target.id" type="button" class="pet-drop-target" :data-drop="target.id"
+          <button v-for="target in dropTargets" :key="target.id" type="button" class="pet-drop-target" :data-drop="target.id"
             :class="{ 'is-hover': drop.hover === target.id, 'is-active': drop.phase === 'busy' && drop.hover === target.id }"
             :aria-disabled="!['staged', 'error'].includes(drop.phase)" @click="runDrop(target.id)">
             <span class="pet-drop-icon"><component :is="target.icon" :size="19" stroke-width="2" /></span>
@@ -407,7 +428,6 @@ watch(() => bubbles.value.length, () => requestAnimationFrame(sendHit))
           <path class="pd-mouth" d="M53 64 q4 4 8 0" />
         </g>
         <g class="pd-zzz"><text x="92" y="22">z</text><text x="100" y="12">z</text></g>
-        <g class="pd-notes"><text x="4" y="22">♪</text><text x="98" y="18">♫</text></g>
       </svg>
       </div>
     </div>
@@ -440,7 +460,7 @@ html[data-pet], html[data-pet] body { background: transparent; overflow: hidden;
 .pd-eyes path, .pd-mouth { fill: none; stroke: #3b2f2a; stroke-width: 2.4; stroke-linecap: round; }
 .pd-cheek { fill: #ffb3aa; opacity: .75; }
 .pd-shadow ellipse { fill: rgba(0, 0, 0, .16); }
-.pd-zzz text, .pd-notes text { font-size: 14px; font-weight: 700; fill: #6b6a8a; opacity: 0; }
+.pd-zzz text { font-size: 14px; font-weight: 700; fill: #6b6a8a; opacity: 0; }
 .pd-figure { transform-origin: 57px 95px; }
 .pd-eyes-closed, .pd-eyes-happy, .pd-eyes-wide { display: none; }
 
@@ -450,16 +470,13 @@ html[data-pet], html[data-pet] body { background: transparent; overflow: hidden;
 .mode-walk .pd-feet ellipse:first-child { animation: pd-step .5s ease-in-out infinite; }
 .mode-walk .pd-feet ellipse:last-child { animation: pd-step .5s ease-in-out infinite reverse; }
 .mode-sleep .pd-figure { animation: pd-breathe 4.5s ease-in-out infinite; }
-.mode-sleep .pd-eyes-open, .mode-happy .pd-eyes-open, .mode-dance .pd-eyes-open, .mode-drag .pd-eyes-open { display: none; }
-.mode-sleep .pd-eyes-closed, .mode-dance .pd-eyes-closed { display: inline; }
+.mode-sleep .pd-eyes-open, .mode-happy .pd-eyes-open, .mode-drag .pd-eyes-open { display: none; }
+.mode-sleep .pd-eyes-closed { display: inline; }
 .mode-sleep .pd-zzz text { animation: pd-float 3s ease-in-out infinite; }
 .mode-sleep .pd-zzz text + text { animation-delay: 1.5s; }
 .mode-sleep .pd-tail { animation: none; }
 .mode-happy .pd-eyes-happy { display: inline; }
 .mode-happy .pd-figure { animation: pd-jump .7s cubic-bezier(.3, 0, .4, 1) infinite; }
-.mode-dance .pd-figure { animation: pd-sway .9s ease-in-out infinite; }
-.mode-dance .pd-notes text { animation: pd-float 1.8s ease-in-out infinite; }
-.mode-dance .pd-notes text + text { animation-delay: .9s; }
 .mode-drag .pd-eyes-wide { display: inline; }
 .mode-drag .pd-figure { animation: pd-dangle 1s ease-in-out infinite; transform-origin: 57px 20px; }
 .mode-drag .pd-shadow { display: none; }
@@ -469,7 +486,6 @@ html[data-pet], html[data-pet] body { background: transparent; overflow: hidden;
 @keyframes pd-hop { 50% { transform: translateY(-4px); } }
 @keyframes pd-step { 50% { transform: translateY(-2px); } }
 @keyframes pd-jump { 0%, 100% { transform: translateY(0) scale(1.05, .94); } 45% { transform: translateY(-14px) scale(.97, 1.04); } }
-@keyframes pd-sway { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(7deg) translateY(-2px); } }
 @keyframes pd-dangle { 0%, 100% { transform: rotate(-5deg) scale(.96, 1.06); } 50% { transform: rotate(5deg) scale(.96, 1.06); } }
 @keyframes pd-tail { 50% { transform: rotate(-12deg); } }
 @keyframes pd-float { 0% { opacity: 0; transform: translateY(6px); } 30% { opacity: 1; } 100% { opacity: 0; transform: translateY(-10px); } }

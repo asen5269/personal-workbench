@@ -9,7 +9,7 @@ import multipart from '@fastify/multipart'
 import { sendFile, sniffResult } from './send-file.js'
 import { dataDirectory } from './app-paths.js'
 
-export const PET_SLOTS = ['idle', 'walk', 'sleep', 'happy', 'dance', 'drag']
+export const PET_SLOTS = ['idle', 'walk', 'sleep', 'happy', 'drag']
 export const PET_MAX_BYTES = 10 * 1024 ** 2
 const FORMATS = new Set(['image/png', 'image/gif', 'image/webp', 'image/jpeg'])
 

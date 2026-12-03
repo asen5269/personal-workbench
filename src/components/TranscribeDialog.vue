@@ -3,10 +3,11 @@
 // source：{ mediaId } 或 { libraryId }；title 用于默认热词、文件名和笔记标题。
 // 来自解析结果的视频（有 historyId）转写完成后，后端会自动把字幕存进那条解析历史；saved 为 true 时，打开弹窗直接显示已保存的字幕。
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
-import { ElMessage, ElProgress } from 'element-plus'
+import { ElMessage, ElProgress, ElSwitch } from 'element-plus'
 import { useRouter } from 'vue-router'
-import { IconMicrophone, IconCopy, IconDownload, IconNotebook, IconAlertTriangle, IconPlayerStop, IconWand, IconRefresh, IconSparkles, IconArrowBackUp } from '@tabler/icons-vue'
+import { IconMicrophone, IconCopy, IconDownload, IconNotebook, IconAlertTriangle, IconPlayerStop, IconWand, IconRefresh, IconSparkles, IconArrowBackUp, IconBook } from '@tabler/icons-vue'
 import AppDialog from './AppDialog.vue'
+import SaveToObsidianDialog from './knowledge/SaveToObsidianDialog.vue'
 import { openSettings } from '../state/ui.js'
 import { rewriteHandoff } from '../state/rewrite.js'
 import { readAiConfig, aiConfigured } from '../state/ai-config.js'
@@ -17,10 +18,29 @@ const router = useRouter()
 const props = defineProps({ modelValue: Boolean, source: { type: Object, default: null }, title: { type: String, default: '' }, historyId: { type: Number, default: null }, videoIndex: { type: Number, default: 0 }, saved: Boolean })
 const emit = defineEmits(['update:modelValue', 'saved'])
 
-const status = ref(null), hotwords = ref(''), job = ref(null), error = ref(''), saving = ref(false), elapsed = ref(0)
+const status = ref(null), hotwords = ref(''), diarize = ref(false), speakerCount = ref(0), job = ref(null), error = ref(''), saving = ref(false), elapsed = ref(0)
 let timer = 0, polling = 0
 const running = computed(() => job.value?.status === 'running')
 const result = computed(() => job.value?.status === 'done' ? job.value.result : null)
+const speakers = computed(() => result.value?.speakers || [])
+const speakerMap = computed(() => new Map(speakers.value.map((s, idx) => [s.id, { name: s.name || s.id, idx }])))
+const speakerName = id => speakerMap.value.get(id)?.name || id
+const speakerIdx = id => (speakerMap.value.get(id)?.idx ?? 0) % 6
+const editingSpeaker = ref(''), editingName = ref('')
+function beginRename(s) { editingSpeaker.value = s.id; editingName.value = s.name }
+async function commitRename(s) {
+  if (editingSpeaker.value !== s.id) return
+  const name = editingName.value.trim().slice(0, 24)
+  editingSpeaker.value = ''
+  if (!name || name === s.name) return
+  const nextSpeakers = speakers.value.map(item => item.id === s.id ? { ...item, name } : item)
+  job.value = { ...job.value, result: { ...result.value, speakers: nextSpeakers } }
+  try {
+    const saved = job.value.savedTo
+    const data = await api('/api/transcribe/speakers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jobId: job.value.id || undefined, historyId: saved?.historyId, index: saved?.index, speakers: nextSpeakers }) })
+    job.value = { ...job.value, result: data.result }
+  } catch (e) { ElMessage.error(e.message) }
+}
 const flagged = computed(() => result.value?.lines.filter(l => l.flag).length || 0)
 const fileName = computed(() => (props.title || '转写').replace(/#\S+/g, '').trim().slice(0, 40) || '转写')
 // 提取音频占前 30%，识别占后 70%
@@ -42,7 +62,7 @@ async function correctRequest(payload) {
 async function correct() {
   if (correcting.value) return
   const config = readAiConfig()
-  if (!aiConfigured(config)) { ElMessage.warning('还没有配置大模型接口，请先在“设置 → API 配置”里填写'); emit('update:modelValue', false); openSettings('api'); return }
+  if (!aiConfigured(config)) { ElMessage.warning('还没有配置大模型接口，请先在“设置 → 模型配置”里填写'); emit('update:modelValue', false); openSettings('models', 'chat'); return }
   correcting.value = true
   try {
     const next = await correctRequest({ config })
@@ -104,7 +124,7 @@ async function resumeJob() {
 async function start() {
   error.value = ''
   try {
-    const { id } = await api('/api/transcribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...props.source, hotwords: hotwords.value }) })
+    const { id } = await api('/api/transcribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...props.source, hotwords: hotwords.value, diarize: diarize.value, speakers: diarize.value ? speakerCount.value : 0 }) })
     job.value = { id, status: 'running', stage: '提取音频', key: JSON.stringify(props.source) }
     rememberJob(id)
     trackTranscribeJob(id, props.title)
@@ -134,7 +154,17 @@ async function cancel() {
 onBeforeUnmount(() => { polling++; clearInterval(timer); correctAbort?.abort() })
 
 const time = ms => { const s = Math.floor(ms / 1000); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` }
-const plain = () => result.value.lines.map(l => l.text).join('').replace(/([。？！])/g, '$1\n').trim()
+const plain = () => {
+  const lines = result.value.lines
+  if (!lines.some(l => l.speaker)) return lines.map(l => l.text).join('').replace(/([。？！])/g, '$1\n').trim()
+  const turns = []
+  for (const l of lines) {
+    const spk = l.speaker || ''
+    if (!turns.length || turns[turns.length - 1].speaker !== spk) turns.push({ speaker: spk, text: l.text })
+    else turns[turns.length - 1].text += l.text
+  }
+  return turns.map(t => `${t.speaker ? speakerName(t.speaker) + '：' : ''}${t.text}`).join('\n\n').trim()
+}
 async function copy() { try { await navigator.clipboard.writeText(plain()); ElMessage.success('已复制全文') } catch { ElMessage.error('复制失败') } }
 function download(format) {
   const a = document.createElement('a')
@@ -164,6 +194,34 @@ function toRewrite() {
   router.push({ name: 'rewrite' })
 }
 function goEngines() { emit('update:modelValue', false); openSettings('engines') }
+const obsidianOpen = ref(false), obsidianContent = ref('')
+function openSaveObsidian() {
+  if (!result.value?.lines?.length) return
+  const now = new Date().toLocaleString('zh-CN', { hour12: false })
+  const title = fileName.value || '视频字幕'
+  const timed = result.value.lines.map(l => `- \`${time(l.start)}\`${l.speaker ? ` **${speakerName(l.speaker)}**：` : ' '}${l.text}`).join('\n')
+  obsidianContent.value = [
+    '---',
+    `title: "${title.replace(/"/g, '\\"')}"`,
+    `duration: "${time(result.value.duration * 1000)}"`,
+    job.value?.hotwords ? `hotwords: "${String(job.value.hotwords).replace(/"/g, '\\"')}"` : null,
+    `archived: ${now}`,
+    'tags: [字幕归档, 语音转写]',
+    '---',
+    '',
+    `# ${title}`,
+    '',
+    '## 文字稿',
+    '',
+    plain(),
+    '',
+    '## 时间轴字幕',
+    '',
+    timed,
+    '',
+  ].filter(v => v !== null).join('\n')
+  obsidianOpen.value = true
+}
 </script>
 
 <template>
@@ -181,6 +239,23 @@ function goEngines() { emit('update:modelValue', false); openSettings('engines')
           <el-form-item label="热词（可选）">
             <el-input v-model="hotwords" placeholder="人名、账号名、品牌、专有名词，用空格分隔" clearable :maxlength="200" />
             <p class="transcribe-hint">能减少同音错字，例如把“孙江”纠正为“森森酱”。默认取自标题里的话题标签。</p>
+          </el-form-item>
+          <el-form-item label="多人播客 / 访谈">
+            <div class="transcribe-diarize">
+              <div class="transcribe-diarize-row">
+                <ElSwitch v-model="diarize" :disabled="!status?.diarize" />
+                <span class="transcribe-diarize-label">区分不同说话人</span>
+                <el-select v-if="diarize" v-model="speakerCount" size="small" style="width: 112px">
+                  <el-option :value="0" label="自动识别" />
+                  <el-option :value="2" label="2 人" />
+                  <el-option :value="3" label="3 人" />
+                  <el-option :value="4" label="4 人" />
+                  <el-option :value="5" label="5 人" />
+                  <el-option :value="6" label="6 人" />
+                </el-select>
+              </div>
+              <p class="transcribe-hint">{{ status?.diarize ? '使用本地 CAM++ 声纹模型按声音区分主持人与嘉宾，转写后支持点击改名。' : '当前语音引擎包暂未内置声纹分离模型。' }}</p>
+            </div>
           </el-form-item>
         </el-form>
         <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
@@ -205,12 +280,22 @@ function goEngines() { emit('update:modelValue', false); openSettings('engines')
             <el-button text size="small" type="primary" :loading="correcting" :disabled="!result.lines.length" title="用大模型纠正同音字、专有名词等识别错误，不改时间轴" @click="correct"><IconSparkles v-if="!correcting" :size="14" />{{ correcting ? '正在纠错…' : corrected ? '重新纠错' : 'AI 纠错' }}</el-button>
           </span>
         </div>
+        <div v-if="speakers.length" class="transcribe-speakers">
+          <span class="transcribe-speakers-title">说话人（点击改名）：</span>
+          <template v-for="s in speakers" :key="s.id">
+            <input v-if="editingSpeaker === s.id" v-model="editingName" class="transcribe-spk-input" :data-spk="speakerIdx(s.id)" maxlength="24" autofocus @blur="commitRename(s)" @keydown.enter.prevent="commitRename(s)" @keydown.esc="editingSpeaker = ''" />
+            <button v-else type="button" class="transcribe-spk-chip" :data-spk="speakerIdx(s.id)" @click="beginRename(s)">{{ s.name }}</button>
+          </template>
+        </div>
         <el-alert v-if="flagged" type="warning" :closable="false" show-icon :title="`有 ${flagged} 行可能是背景音乐或音效被识别成了字，已标黄，请对照视频确认`" />
         <el-alert v-if="!result.lines.length" type="info" :closable="false" show-icon title="没有识别到说话内容，可能是纯音乐或无人声" />
         <ol v-else class="transcribe-lines">
-          <li v-for="(line, i) in result.lines" :key="i" :class="{ 'is-flagged': line.flag, 'is-fixed': isFixed(i) }" :title="isFixed(i) ? '识别原文：' + result.rawLines[i].text : undefined">
+          <li v-for="(line, i) in result.lines" :key="i" :class="{ 'is-flagged': line.flag, 'is-fixed': isFixed(i), 'is-turn': i > 0 && line.speaker && line.speaker !== result.lines[i - 1].speaker }" :title="isFixed(i) ? '识别原文：' + result.rawLines[i].text : undefined">
             <time>{{ time(line.start) }}</time>
-            <span>{{ line.text }}</span>
+            <div class="transcribe-line-body">
+              <span v-if="line.speaker" class="transcribe-spk" :data-spk="speakerIdx(line.speaker)">{{ speakerName(line.speaker) }}</span>
+              <span>{{ line.text }}</span>
+            </div>
             <IconAlertTriangle v-if="line.flag" :size="14" aria-label="可能识别有误" />
           </li>
         </ol>
@@ -231,6 +316,7 @@ function goEngines() { emit('update:modelValue', false); openSettings('engines')
           </div>
           <div class="transcribe-actions">
             <el-button :disabled="!result.lines.length" @click="toRewrite"><IconWand :size="15" />转写成稿子</el-button>
+            <el-button :disabled="!result.lines.length" @click="openSaveObsidian"><IconBook :size="15" />存入 Obsidian</el-button>
             <el-button type="primary" :loading="saving" :disabled="!result.lines.length" @click="saveNote"><IconNotebook :size="15" />存为笔记</el-button>
           </div>
         </div>
@@ -241,6 +327,7 @@ function goEngines() { emit('update:modelValue', false); openSettings('engines')
       </template>
     </template>
   </AppDialog>
+  <SaveToObsidianDialog v-model="obsidianOpen" :default-title="fileName || '视频字幕'" default-dir="字幕归档" :default-content="obsidianContent" storage-key="transcribe" />
 </template>
 
 <style>
@@ -257,6 +344,26 @@ function goEngines() { emit('update:modelValue', false); openSettings('engines')
 .transcribe-lines time { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--color-muted); }
 .transcribe-lines li.is-fixed { background: color-mix(in srgb, var(--color-accent) 14%, transparent); }
 .transcribe-lines li.is-flagged { background: var(--color-warning-soft); }
+.transcribe-lines li.is-turn { margin-top: 6px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--color-ink) 8%, transparent); }
+.transcribe-line-body { display: inline; }
+.transcribe-diarize { display: flex; flex-direction: column; width: 100%; }
+.transcribe-diarize-row { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+.transcribe-diarize-label { font-size: 13px; color: var(--color-ink); }
+.transcribe-speakers { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.transcribe-speakers-title { color: var(--color-muted); }
+.transcribe-spk, .transcribe-spk-chip, .transcribe-spk-input {
+  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 12px; font-weight: 500; line-height: 1.5; border: none;
+}
+.transcribe-spk { margin-right: 6px; vertical-align: 1px; }
+.transcribe-spk-chip { cursor: pointer; transition: filter 0.15s; }
+.transcribe-spk-chip:hover { filter: brightness(0.94); }
+.transcribe-spk-input { width: 92px; outline: 2px solid var(--color-accent); }
+[data-spk="0"] { background: rgba(20, 148, 125, 0.14); color: #0f766e; }
+[data-spk="1"] { background: rgba(79, 70, 229, 0.13); color: #4338ca; }
+[data-spk="2"] { background: rgba(217, 119, 6, 0.15); color: #b45309; }
+[data-spk="3"] { background: rgba(225, 29, 72, 0.13); color: #be123c; }
+[data-spk="4"] { background: rgba(147, 51, 234, 0.13); color: #7e22ce; }
+[data-spk="5"] { background: rgba(2, 132, 199, 0.14); color: #0369a1; }
 .transcribe-correct { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
 .transcribe-correct .el-button { margin: 0; }
 .transcribe-correct svg { margin-right: 3px; }

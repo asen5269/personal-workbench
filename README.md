@@ -1,6 +1,6 @@
-# 个人工作台
+# 磨坊工作台
 
-本机运行的个人效率工具集：待办、日历、客户管理、笔记、信息管理、资料库、书架、音乐、自媒体解析与发布、AI 创作（图片、视频、桌宠）和多格式文件转换。浏览器版只监听 `127.0.0.1`。桌面版基于 Tauri 2，支持 Windows 和 macOS，可以完全离线安装，另外还有灵动岛和桌宠。
+本机运行的个人效率工具集：待办、日历、客户管理、笔记、信息管理、资料库、小说创作、自媒体解析与发布、AI 创作（图片、视频、桌宠）和多格式文件转换。浏览器版只监听 `127.0.0.1`。桌面版基于 Tauri 2，支持 Windows 和 macOS，可以完全离线安装，另外还有灵动岛和桌宠。
 
 - [功能](#功能)
 - [技术栈](#技术栈)
@@ -25,15 +25,15 @@
 | `/customers` | 客户管理 | 客户档案：姓名、手机号、微信号（可存二维码）、来源、标签、备注；手机号或微信号重复时提醒；身份证号要先设置并解锁主密码，加密保存 |
 | `/info` | 信息管理 | 账号、订阅、服务器、域名等记录；密码字段可用主密码加密 |
 | `/notes` | 每日笔记 | TipTap 富文本，按日期、分类、关键字分页查询，可导出 |
+| `/canvas` | 无限画布 | 可缩放、拖动的 AI 创作白板：文本、笔记、图片、视频四种卡片，连线传递提示词、参考图和视频首帧，图片卡和视频卡直接调用生成接口，可一键按顺序运行整条流程；自动保存、撤销重做，见 [说明](docs/canvas.md) |
 | `/library` | 资料库 | 多级文件夹、批量上传（单文件 ≤ 2GB）、常用格式本地预览 |
-| `/bookshelf` | 书架 | 电子书管理 |
-| `/music` | 音乐 | 本地曲库、网易云搜索与歌单、跨页面播放 |
+| `/bookshelf` | 小说创作 | 长短篇小说创作工作台（向导开书、世界观/人物设定、三级大纲、按章最小上下文流式写作、去 AI 味体检、伏笔与双时间线、全书审读、AI 封面与 TXT/MD 导出），顶部子标签保留原本地 TXT 电子书阅读，见 [说明](docs/novel-studio.md) |
 | `/media/works`、`/media/jobs`、`/media/accounts` | 自媒体大师 | 作品管理、抖音/小红书/快手/B站/微信视频号/公众号浏览器分发、账号登录与发布队列，支持视频号/公众号同步平台草稿箱，见 [接入说明](docs/media-publishing.md) |
-| `/media/rewrite` | 稿子转写 | 把文字稿（解析结果“提取字幕”后带入，或直接粘贴）整理成通顺文字稿、按目标平台（抖音/快手口播、视频号口播、小红书笔记、公众号文章）改写，或提炼要点；也可以只写一个想法或主题直接出稿；需在“设置 → API 配置”填写 OpenAI 协议的接口地址、Key 和模型名称，结果流式显示，可编辑、复制、存为笔记（归入“转写稿”分类）；每次转写完成会自动存入历史记录（最近 100 条，可随时恢复），系统提示词可在页面上查看和修改 |
-| `/ai/image` | 图片生成 | OpenAI 协议（`/images/generations`、带参考图用 `/images/edits`）；提示词、比例与分辨率、质量、参考图，支持 PNG / JPEG / WebP 以及 gpt-image-2.6 系列的 GIF 动图和 SVG 矢量图，结果保存在本机，可回看、复用、下载；在页面上的“接口设置”里填地址、Key 和模型，见 [说明](docs/ai-studio.md) |
-| `/ai/reverse` | 反推提示词 | 放一张图片（拖入、粘贴或点选），用支持识图的对话模型反推出能画出类似画面的提示词；可选通用 / Midjourney / 标签三种格式、完整复刻或只要风格、详细程度和语言，结果一键带到“图片生成”；用“设置 → API 配置”的地址和 Key，识图模型可单独填，见 [说明](docs/ai-studio.md#反推提示词) |
+| `/media/rewrite` | 稿子转写 | 把文字稿（解析结果“提取字幕”后带入，或直接粘贴）整理成通顺文字稿、按目标平台（抖音/快手口播、视频号口播、小红书笔记、公众号文章）改写，或提炼要点；也可以只写一个想法或主题直接出稿；需在“设置 → 模型配置”填写 OpenAI 协议的接口地址、Key 和模型名称，结果流式显示，可编辑、复制、存为笔记（归入“转写稿”分类）；每次转写完成会自动存入历史记录（最近 100 条，可随时恢复），系统提示词可在页面上查看和修改 |
+| `/ai/image` | 图片生成 | OpenAI 协议（`/images/generations`、带参考图用 `/images/edits`）；提示词、比例与分辨率、质量、参考图，支持 PNG / JPEG / WebP 以及 gpt-image-2.6 系列的 GIF 动图和 SVG 矢量图，结果保存在本机，可回看、复用、下载；在“设置 → 模型配置”里填地址、Key 和模型（可沿用语言模型的地址和 Key），见 [说明](docs/ai-studio.md) |
+| `/ai/reverse` | 反推提示词 | 放一张图片（拖入、粘贴或点选），用支持识图的对话模型反推出能画出类似画面的提示词；可选通用 / Midjourney / 标签三种格式、完整复刻或只要风格、详细程度和语言，结果一键带到“图片生成”；用“设置 → 模型配置”的地址和 Key，识图模型可单独填，见 [说明](docs/ai-studio.md#反推提示词) |
 | `/ai/video` | 视频生成 | OpenAI 协议（Sora：`/videos` 创建、查询进度、下载内容）；可附首帧参考图，完成后视频和封面保存在本机，刷新页面会接上未完成的任务 |
-| `/ai/pet` | 桌宠工坊 | 像聊天一样说一句想要的桌宠，或附一张自家宠物照片，用图片接口自动生成 6 个动作，一键换上桌宠。待机、走路、睡觉带动画帧，走路最多 12 帧 |
+| `/ai/pet` | 桌宠工坊 | 像聊天一样说一句想要的桌宠，或附一张自家宠物照片，用图片接口自动生成 5 个动作，一键换上桌宠。待机、走路、睡觉带动画帧，走路最多 12 帧 |
 | `/media-parser` | 自媒体解析 | 抖音、小红书、B 站、快手、TikTok、YouTube、X；可选实测最高画质 |
 | `/toolbox/images` | 图片处理 | 批量压缩、缩放、格式转换（≤ 20 张，单张 ≤ 20MB） |
 | `/toolbox/gif` | GIF 制作 | 多张图片按顺序合成 GIF，可调比例、尺寸、帧间隔、颜色数（≤ 20 帧） |
@@ -41,7 +41,7 @@
 | `/toolbox/test-video` | 测试视频生成 | |
 | `/toolbox/food` | 今天吃什么 | |
 
-全局支持命令面板、壁纸与毛玻璃主题、深浅色、自动备份。旧路由 `/accounts`、`/servers`、`/domains` 重定向到 `/info`。
+全局支持壁纸与毛玻璃主题、深浅色、自动备份。旧路由 `/accounts`、`/servers`、`/domains` 重定向到 `/info`。
 
 ## 技术栈
 
@@ -49,7 +49,7 @@
 |---|---|
 | 前端 | Vue 3、Vue Router、Vite、Element Plus（中文）、Tailwind CSS 4、TipTap、Tabler Icons |
 | 后端 | Node.js 22+、Fastify 5、better-sqlite3、sharp |
-| 媒体与转换 | youtubei.js、music-metadata、mediabunny、pdf-lib、exceljs、docx；外部引擎 LibreOffice / FFmpeg / Pandoc / Python |
+| 媒体与转换 | youtubei.js、mediabunny、pdf-lib、exceljs、docx；外部引擎 LibreOffice / FFmpeg / Pandoc / Python |
 | 桌面 | Tauri 2（Rust）、NSIS 安装包、内置 WebView2 离线安装器 |
 
 ## 快速开始
@@ -72,11 +72,11 @@ npm start
 
 ### 桌宠
 
-桌面端在任务栏 / Dock 上方有一只桌宠（设置 → 桌宠）：会走动、犯困睡觉，可以拖起来松手掉回地面；待办和倒数日提醒、后台任务完成时冒气泡，点气泡回到对应页面；放歌时跟着摇摆；右键是快捷菜单。形象可以换成自己的素材：待机、走路、睡觉、开心、跟音乐摇摆、被拎起来六个动作各传一张 GIF / APNG / WebP 动图或横向序列帧（`/api/pet`，存在 `<数据目录>/pet/`），没传的用待机图，都没有就用内置形象；也可以在“桌宠工坊”（`/ai/pet`）说一句话自动生成整套。窗口透明部分会让鼠标穿过去，不挡后面的窗口。
+桌面端在任务栏 / Dock 上方有一只桌宠（设置 → 桌宠）：会走动、犯困睡觉，可以拖起来松手掉回地面；待办和倒数日提醒、后台任务完成时冒气泡，点气泡回到对应页面；右键是快捷菜单。形象可以换成自己的素材：待机、走路、睡觉、开心、被拎起来五个动作各传一张 GIF / APNG / WebP 动图或横向序列帧（`/api/pet`，存在 `<数据目录>/pet/`），没传的用待机图，都没有就用内置形象；也可以在“桌宠工坊”（`/ai/pet`）说一句话自动生成整套。窗口透明部分会让鼠标穿过去，不挡后面的窗口。
 
 ### 灵动岛
 
-桌面端屏幕顶部有一个灵动岛（设置 → 灵动岛）：收起时是一个胶囊，悬停或有新动态时展开成面板。面板里显示正在播放的音乐（可带歌词）、待办和倒数日提醒、后台任务进度（如字幕提取），以及微信、QQ 的未读数（只看有几条，不读内容）。形态、皮肤、要显示哪些活动、是否固定展开都可以在设置里改。关闭主窗口后可以继续在后台运行。
+桌面端屏幕顶部有一个灵动岛（设置 → 灵动岛）：收起时是一个胶囊，悬停或有新动态时展开成面板。面板里显示待办和倒数日提醒、后台任务进度（如字幕提取），以及微信、QQ 的未读数（只看有几条，不读内容）。形态、皮肤、要显示哪些活动、是否固定展开都可以在设置里改。关闭主窗口后可以继续在后台运行。
 
 把文件拖到灵动岛上，会展开出两个落点：
 
@@ -154,10 +154,10 @@ AI 接口（Base URL、API Key）、壁纸等在应用内“设置”中配置�
 | 桌宠工坊记录 | `<数据目录>/pet-studio/`（不进备份） |
 | 生成的图片、视频 | `<数据目录>/generated/images`、`generated/videos`（记录在 SQLite 的 `gen_images`、`gen_videos`） |
 | 自动备份 | `<数据目录>/backups/`，每天一次，保留 14 份 |
-| 音乐曲库与授权、部分界面偏好 | 浏览器 IndexedDB / localStorage |
+| 部分界面偏好 | 浏览器 IndexedDB / localStorage |
 
 - 设置 → 数据备份可导出、导入和恢复；恢复前会自动另存一份当前数据。
-- 备份 **不包含** 资料库原件、生成的图片和视频文件、书架电子书和 IndexedDB 中的音乐数据，需另外保存。
+- 备份 **不包含** 资料库原件、生成的图片和视频文件、书架电子书和浏览器 IndexedDB 中的数据，需另外保存。
 - 信息管理的密码字段在设置主密码后加密存储，否则为明文。
 - 桌面版数据目录：Windows 在 `%LOCALAPPDATA%/com.personal.workbench/`，macOS 在 `~/Library/Application Support/com.personal.workbench/`。和浏览器版的数据互相不迁移。
 
@@ -237,7 +237,7 @@ npm run desktop:release
 产物位于 `artifacts/release/`：
 
 ```text
-个人工作台_x.y.z_x64-setup.exe   核心安装包（Tauri + Node + 前端 + 后端）
+磨坊工作台_x.y.z_x64-setup.exe   核心安装包（Tauri + Node + 前端 + 后端）
 engines/office.wbpack            LibreOffice
 engines/media.wbpack             FFmpeg / FFprobe
 engines/pandoc.wbpack            Pandoc
@@ -255,7 +255,7 @@ engines/asr.wbpack               语音转文字（Python + ONNX Runtime + 模�
 npm run desktop:mac
 ```
 
-产物为 `artifacts/release/个人工作台_x.y.z_aarch64.dmg`，只包含当前机器架构的核心功能（Node 和原生模块按本机架构裁剪），不含转换引擎。
+产物为 `artifacts/release/磨坊工作台_x.y.z_aarch64.dmg`，只包含当前机器架构的核心功能（Node 和原生模块按本机架构裁剪），不含转换引擎。
 
 macOS 引擎包由同一个脚本生成，来源是官方安装包和 Homebrew：
 
@@ -279,7 +279,7 @@ macOS 引擎包为 tar.xz 归档，保留 LibreOffice 的官方签名。FFmpeg �
 3. 如果还是打不开，在终端运行：
 
 ```bash
-xattr -dr com.apple.quarantine /Applications/个人工作台.app
+xattr -dr com.apple.quarantine /Applications/磨坊工作台.app
 ```
 
 打包时只扫描 `server/index.js` 和 `server/lib/` 的依赖，不会把开发机的 `server/data` 打进去，详见[桌面端开发说明](docs/desktop-architecture.md#打包注意)。
@@ -304,9 +304,9 @@ xattr -dr com.apple.quarantine /Applications/个人工作台.app
 | [desktop-architecture.md](docs/desktop-architecture.md) | 桌面端开发：三个窗口、权限与通信、下载处理、桌宠、开发和打包的坑 |
 | [media-publishing.md](docs/media-publishing.md) | 自媒体大师：各平台浏览器发布的选型与接入 |
 | [ai-studio.md](docs/ai-studio.md) | 图片生成、视频生成、桌宠工坊：接口协议、配置、任务流程与限制 |
+| [canvas.md](docs/canvas.md) | 无限画布：卡片与连线规则、生成流程、操作与快捷键、接口、备份范围与已知限制 |
+| [novel-studio.md](docs/novel-studio.md) | 小说创作工作台：SQLite 8 表模型、最小上下文组装、去 AI 味与全书审读引擎、入账机制与接口 |
 | [file-conversion-engines.md](docs/file-conversion-engines.md) | 多格式转换的引擎、支持范围与限制 |
 | [pdf-to-word-sources.md](docs/pdf-to-word-sources.md) | PDF 转 Word 的 Python 环境 |
-| [music-player.md](docs/music-player.md) | 音乐播放器 |
-| [netease-source.md](docs/netease-source.md)、[music-online-sources.md](docs/music-online-sources.md) | 在线曲库来源 |
 | [native-file-reveal.md](docs/native-file-reveal.md) | 在系统文件管理器中定位文件 |
 | [design-qa.md](docs/design-qa.md) | 界面设计检查记录 |

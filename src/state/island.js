@@ -1,6 +1,5 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { currentTheme } from './theme.js'
-import { currentTrack, music, seek, step, togglePlay } from './music.js'
 import { router } from '../router.js'
 import { activities, registerActivitySource, runActivityAction } from './activities.js'
 import { islandSettings, islandKindEnabled } from './island-settings.js'
@@ -12,8 +11,7 @@ import { countdownStore, loadCountdowns } from './countdowns.js'
 import { trackTranscribeJob } from './transcribe-jobs.js'
 import { islandNotices, runIslandNotice } from './island-notices.js'
 import { startServerJobSources } from './island-server-jobs.js'
-import { netease } from '../utils/netease-client.js'
-import { parseLyrics, activeLyric } from '../utils/music-lyrics.js'
+import { dispatchImageDropAction } from './pending-image-drop.js'
 
 const download = shallowRef(null)
 const CHAT_NAMES = { wechat: '微信', qq: 'QQ' }
@@ -68,69 +66,6 @@ function registerBuiltInSources() {
     run: (action, activity) => runIslandNotice(activity.id, action),
   })
 
-  // 歌词：只有网易云曲目有同步歌词；换歌时取一次，岛上显示当前这句（有翻译就带上）
-  const lyrics = shallowRef({ id: '', lines: [], translated: [] })
-  let lyricRequest = 0
-  watch(() => [currentTrack.value?.provider === 'netease' ? currentTrack.value.providerId : '', islandSettings.lyrics || islandSettings.capsuleLyrics], async ([id, wanted]) => {
-    const request = ++lyricRequest
-    if (!id || !wanted) { lyrics.value = { id: '', lines: [], translated: [] }; return }
-    if (lyrics.value.id === id) return
-    lyrics.value = { id, lines: [], translated: [] }
-    try {
-      const data = await netease('lyrics/' + encodeURIComponent(id))
-      if (request === lyricRequest) lyrics.value = { id, lines: parseLyrics(data.original), translated: parseLyrics(data.translated) }
-    } catch {}
-  }, { immediate: true })
-  const lyricLine = computed(() => {
-    const { lines, translated } = lyrics.value
-    const index = activeLyric(lines, music.time || 0)
-    if (index < 0) return { text: '', translation: '' }
-    const line = lines[index]
-    return { text: line.text, translation: translated.find(item => Math.abs(item.time - line.time) < 0.1)?.text || '' }
-  })
-
-  // 音乐：播放过的曲目会一直留在岛上（暂停也保留），没选歌或没播放过则不出现
-  const playedTrack = shallowRef('')
-  watch(() => [music.current, music.playing], ([id, playing]) => {
-    if (playing && id) playedTrack.value = id
-  }, { immediate: true })
-  registerActivitySource('music', {
-    describe: () => {
-      const track = currentTrack.value
-      if (!track || !(music.playing || playedTrack.value === music.current)) return null
-      const cover = typeof track.cover === 'string' && track.cover.length < 160000 ? track.cover : ''
-      const duration = Number.isFinite(music.duration) ? music.duration : 0
-      const time = Math.floor(music.time || 0)
-      return {
-        id: 'music', kind: 'music', priority: 90,
-        title: track.title || '未命名曲目', subtitle: track.artist || '未知歌手',
-        status: music.playing ? 'running' : 'paused', cover,
-        progress: duration > 0 ? Math.max(0, Math.min(1, time / duration)) : 0,
-        extra: {
-          playing: music.playing, time, duration,
-          // 歌词：当前这句（有翻译就带上）；hasLyrics 表示这首歌有同步歌词，岛据此给歌词留位置，
-          // 免得前奏、间奏没有歌词时卡片一会儿高一会儿矮
-          lyric: lyricLine.value.text.slice(0, 80), lyricTranslation: lyricLine.value.translation.slice(0, 80),
-          hasLyrics: lyrics.value.lines.length > 0, panelLyrics: islandSettings.lyrics, capsuleLyrics: islandSettings.capsuleLyrics,
-        },
-        actions: [
-          { id: 'previous', label: '上一首', icon: 'previous' },
-          { id: 'toggle', label: music.playing ? '暂停' : '播放', icon: music.playing ? 'pause' : 'play', primary: true },
-          { id: 'next', label: '下一首', icon: 'next' },
-          { id: 'seek', label: '调整进度', icon: 'seek' },
-          { id: 'open-library', label: '打开音乐曲库', icon: 'open', reveal: true },
-        ],
-      }
-    },
-    run: (action, _activity, value) => {
-      if (action === 'seek') seek(value)
-      if (action === 'toggle') togglePlay()
-      if (action === 'previous') step(-1)
-      if (action === 'next') step(1)
-      if (action === 'open-library') router.push({ name: 'music' })
-    },
-  })
-
   // 微信、QQ 未读：只读 Dock 图标上的角标数字（见 src-tauri/src/chat.rs），不读聊天内容
   registerActivitySource('chat', {
     describe: () => chatBadges.value.filter(badge => badge.label).map(badge => {
@@ -172,13 +107,19 @@ export async function connectIsland() {
   registerBuiltInSources()
   startServerJobSources()
   pollChat(); chatTimer = setInterval(pollChat, 3000)
+  await bridge.event.listen('island-position', ({ payload }) => {
+    if (payload && Number.isFinite(payload.x) && Number.isFinite(payload.y)) {
+      islandSettings.position = { x: Math.round(payload.x), y: Math.round(payload.y) }
+    }
+  })
   await bridge.event.listen('island-action', ({ payload }) => {
     const { activityId, actionId, value } = payload || {}
     if (!activityId) {
-      if (actionId === 'music-open') router.push({ name: 'music' })
+      if (actionId === 'reset-position') { islandSettings.position = null; return }
       if (actionId.startsWith('go:') && router.hasRoute(actionId.slice(3))) router.push({ name: actionId.slice(3) })
       if (actionId === 'refresh-tasks') loadTasks(true)
       if (actionId.startsWith('track-transcribe:')) trackTranscribeJob(actionId.slice('track-transcribe:'.length), '', { saveNote: true })
+      if (actionId.startsWith('drop-image:')) dispatchImageDropAction(actionId, router)
       return
     }
     runActivityAction(activityId, actionId, value)
@@ -193,9 +134,9 @@ export async function connectIsland() {
   })
   const visible = computed(() => activities.value.filter(item => islandKindEnabled(item.kind)))
   watch(
-    () => [currentTheme.value, islandSettings.enabled, islandSettings.pinned, islandSettings.peek, islandSettings.keepAlive, islandSettings.hover, islandSettings.shape, islandSettings.skin, normalizeDock(islandSettings.dock), glance.value, visible.value],
-    ([theme, enabled, pinned, peek, keepAlive, hover, shape, skin, dock, glanceLines, list]) => {
-      bridge.core.invoke('island_publish', { state: { theme, enabled, pinned, peek, keepAlive, hover, shape, skin, dock, glance: glanceLines, activities: list } })
+    () => [currentTheme.value, islandSettings.enabled, islandSettings.pinned, islandSettings.peek, islandSettings.keepAlive, islandSettings.hover, islandSettings.shape, islandSettings.skin, islandSettings.position, normalizeDock(islandSettings.dock), glance.value, visible.value],
+    ([theme, enabled, pinned, peek, keepAlive, hover, shape, skin, position, dock, glanceLines, list]) => {
+      bridge.core.invoke('island_publish', { state: { theme, enabled, pinned, peek, keepAlive, hover, shape, skin, position, dock, glance: glanceLines, activities: list } })
         .catch(error => console.warn('灵动岛同步失败', error))
     },
     { immediate: true },

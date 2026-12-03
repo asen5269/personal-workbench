@@ -1,5 +1,5 @@
 <script setup>
-import { ElSwitch, ElCheckbox, ElRadioGroup, ElRadioButton } from 'element-plus'
+import { ElSwitch, ElCheckbox, ElRadioGroup, ElRadioButton, ElButton } from 'element-plus'
 import { IconLayoutDashboard } from '@tabler/icons-vue'
 import { islandSettings, ISLAND_KINDS, ISLAND_SKINS } from '../../state/island-settings.js'
 import { DOCK_ITEMS, DOCK_MAX } from '../../state/island-dock.js'
@@ -17,7 +17,7 @@ function toggleDock(id, on) {
       <IconLayoutDashboard :size="24" class="vault-state-icon" aria-hidden="true" />
       <div class="settings-panel-text">
         <strong>灵动岛</strong>
-        <span>桌面端屏幕顶部的小胶囊，显示音乐、下载、语音转写、AI 改写、图片和视频生成、发布和提醒，点开可以直接操作。</span>
+        <span>桌面端屏幕顶部的小胶囊，显示下载、语音转写、AI 改写、图片和视频生成、发布和提醒，点开可以直接操作。</span>
       </div>
       <ElSwitch v-model="islandSettings.enabled" aria-label="显示灵动岛" />
     </div>
@@ -29,7 +29,13 @@ function toggleDock(id, on) {
             <ElRadioButton value="notch">刘海</ElRadioButton>
             <ElRadioButton value="capsule">胶囊</ElRadioButton>
           </ElRadioGroup>
-          <span>刘海：贴着屏幕顶边的黑条，有刘海的 Mac 上会把刘海包进去；胶囊：浮在屏幕顶部正中的圆角药丸。Windows 上总是胶囊</span>
+          <span>刘海：贴着屏幕顶边的黑条（有刘海的 Mac 会包住刘海，拖离顶边自动转为圆角）；胶囊：浮在屏幕上的圆角药丸。macOS 与 Windows 均可自由切换</span>
+        </div>
+      </el-form-item>
+      <el-form-item label="位置">
+        <div class="reminder-system">
+          <ElButton size="small" :disabled="!islandSettings.position" @click="islandSettings.position = null">重置到顶部居中</ElButton>
+          <span>{{ islandSettings.position ? '当前已自定义位置；按住灵动岛或展开后的标题栏可随时拖动' : '当前位于默认顶部居中；按住灵动岛或展开后的标题栏可随意拖动到屏幕任意位置' }}</span>
         </div>
       </el-form-item>
       <el-form-item label="皮肤">
@@ -39,19 +45,7 @@ function toggleDock(id, on) {
             <i :style="{ background: swatch }" />{{ label }}
           </button>
         </div>
-        <span class="island-dock-hint">毛玻璃用半透明底色模拟，透出背后的桌面但不模糊；悬浮云随正在播放的专辑封面换色，光晕跟着鼠标移动。有刘海的屏幕上用刘海形态时，刘海那一条保持黑色。</span>
-      </el-form-item>
-      <el-form-item label="歌词">
-        <div class="island-lyric-switches">
-          <div class="reminder-system">
-            <ElSwitch v-model="islandSettings.lyrics" aria-label="展开时显示歌词" />
-            <span>展开的音乐卡片下面显示当前这句歌词，有翻译会跟在后面</span>
-          </div>
-          <div class="reminder-system">
-            <ElSwitch v-model="islandSettings.capsuleLyrics" aria-label="收起时显示一行歌词" />
-            <span>收起时也显示一行歌词：胶囊形态替换歌名，刘海形态显示在刘海下面。只有网易云曲目有同步歌词</span>
-          </div>
-        </div>
+        <span class="island-dock-hint">毛玻璃用半透明底色模拟，透出背后的桌面但不模糊；悬浮云光晕跟着鼠标移动。有刘海的屏幕上用刘海形态时，刘海那一条保持黑色。</span>
       </el-form-item>
       <el-form-item label="固定展开">
         <div class="reminder-system">
@@ -74,7 +68,7 @@ function toggleDock(id, on) {
       <el-form-item label="后台常驻">
         <div class="reminder-system">
           <ElSwitch v-model="islandSettings.keepAlive" aria-label="关闭主窗口后继续运行" />
-          <span>关闭主窗口时只隐藏它，灵动岛和后台任务继续运行；从岛上的「工作台」或 Dock 图标回来，用岛上的「更多 → 退出」彻底退出（实验性）</span>
+          <span>关闭主窗口时只隐藏它，灵动岛和后台任务继续运行；从岛上的「工作台」或 Dock 图标回来，用岛上的「更多 → 退出」彻底退出（实验性）。macOS 上关闭窗口总是后台运行，按 ⌘Q 退出</span>
         </div>
       </el-form-item>
       <el-form-item label="快捷菜单">
@@ -96,7 +90,6 @@ function toggleDock(id, on) {
 </template>
 
 <style scoped>
-.island-lyric-switches { display: grid; gap: 6px; }
 .island-skins { display: flex; flex-wrap: wrap; gap: 8px; }
 .island-skin {
   display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px 0 8px; border: 1px solid var(--color-border, rgba(0, 0, 0, .12));

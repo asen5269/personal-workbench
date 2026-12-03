@@ -25,6 +25,15 @@ def event(kind, **data):
 def stage(status, message):
     event("stage", status=status, message=message)
 
+def pick_cover(data, platform):
+    covers = data.get("covers") if isinstance(data.get("covers"), dict) else {}
+    # 横屏/横图平台优先 16:9 → 4:3；竖屏短视频平台优先 3:4 → 4:3
+    order = ("16:9", "4:3", "3:4") if platform in ("bilibili", "wechat") else ("3:4", "4:3", "16:9")
+    for ratio in order:
+        if covers.get(ratio):
+            return covers[ratio]
+    return data.get("cover") or ""
+
 def configure(data):
     source = Path(data["engine"]) / "source"
     session = Path(data["directory"]) / "sessions" / data["account"]["id"]
@@ -124,8 +133,9 @@ async def run_sau(data):
         files = {f["id"]: f for f in data["files"]}
         if video:
             args += ["--file", files[data["assets"][0]]["path"], "--desc=" + data["description"]]
-            if data.get("cover"):
-                args += ["--thumbnail", files[data["cover"]]["path"]]
+            cover_id = pick_cover(data, platform)
+            if cover_id and cover_id in files:
+                args += ["--thumbnail", files[cover_id]["path"]]
         else:
             args += ["--note=" + data["description"], "--images", *[files[i]["path"] for i in data["assets"]]]
         if platform == "tencent" and data.get("mode") == "draft":
@@ -229,11 +239,12 @@ async def publish_bilibili(page, data, files):
             raise RuntimeError("未找到B站标签输入框，未提交作品")
         await target.fill(tag)
         await target.press("Enter")
-    if data.get("cover"):
+    cover_id = pick_cover(data, "bilibili")
+    if cover_id and cover_id in files:
         cover = page.locator('.cover-upload input[type="file"], .cover-item input[type="file"]')
         if not await cover.count():
             raise RuntimeError("未找到B站封面上传控件，未提交作品")
-        await cover.first.set_input_files(files[data["cover"]]["path"])
+        await cover.first.set_input_files(files[cover_id]["path"])
     category = data.get("bilibiliCategory", "").split("/")
     if len(category) != 2 or not all(category):
         raise RuntimeError("请填写B站一级/二级分区")
@@ -287,16 +298,18 @@ async def publish_wechat(page, data, files):
     if not cover_trigger:
         raise RuntimeError("公众号封面控件已变化，未提交文章")
     await cover_trigger.click()
+    cover_id = pick_cover(data, "wechat")
+    cover_file = files[cover_id]["path"] if cover_id and cover_id in files else files[data["cover"]]["path"]
     local = page.get_by_text("本地上传", exact=True)
     if await local.count() == 1 and await local.is_visible():
         async with page.expect_file_chooser() as chooser:
             await local.click()
-        await (await chooser.value).set_files(files[data["cover"]]["path"])
+        await (await chooser.value).set_files(cover_file)
     else:
         cover_input = page.locator('.weui-desktop-dialog input[type="file"][accept*="image"]')
         if await cover_input.count() != 1:
             raise RuntimeError("公众号封面上传控件无法唯一识别，未提交文章")
-        await cover_input.set_input_files(files[data["cover"]]["path"])
+        await cover_input.set_input_files(cover_file)
     for name in ("下一步", "确定"):
         button = page.locator('.weui-desktop-dialog').get_by_role("button", name=name, exact=True)
         if await button.count() == 1 and await button.is_visible():

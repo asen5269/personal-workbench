@@ -1,6 +1,6 @@
 //! 桌宠：一个透明、置顶、不进任务栏的小窗口，在任务栏 / Dock 上方走来走去。
 //!
-//! - 主窗口用 `pet_publish` 发设置（显示与否、大小、走动、要不要跟着音乐摇摆……），用 `pet_say` 让它冒气泡。
+//! - 主窗口用 `pet_publish` 发设置（显示与否、大小、走动、朝向……），用 `pet_say` 让它冒气泡。
 //! - 桌宠页面自己决定做什么动作，用 `pet_screen` 读所在屏幕的可用区域，用 `pet_move` 移动窗口。
 //! - 窗口比桌宠本身大（要给气泡留地方），透明的部分要让鼠标穿过去：页面用 `pet_hit` 报告桌宠和气泡占的矩形，
 //!   后台线程看鼠标在不在这些矩形里，不在就让窗口忽略鼠标。
@@ -354,7 +354,6 @@ pub fn pet_menu(window: WebviewWindow, sleeping: bool) -> Result<(), String> {
             &item("pet:open", "打开工作台")?,
             &item("pet:go:tasks", "待办任务")?,
             &item("pet:go:notes", "每日笔记")?,
-            &item("pet:go:music", "音乐")?,
             &PredefinedMenuItem::separator(app)?,
             &if sleeping { item("pet:wake", "叫醒它")? } else { item("pet:sleep", "让它睡一会儿")? },
             &item("pet:floor", "回到地面")?,

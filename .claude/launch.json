@@ -4,9 +4,23 @@
     {
       "name": "workbench",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["start"],
+      "runtimeArgs": [
+        "start"
+      ],
       "port": 5173,
       "url": "http://127.0.0.1:5173"
+    },
+    {
+      "name": "desktop-pet",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "/Users/fengsen/ai-worker/desktop-pet",
+        "run",
+        "dev"
+      ],
+      "port": 5183,
+      "url": "http://127.0.0.1:5183"
     }
   ]
 }

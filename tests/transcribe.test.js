@@ -15,6 +15,17 @@ test('转写导出：SRT 时间格式、纯文本按句换行', () => {
   assert.equal(toText(lines), '第一句。\n第二句，还没完？\n')
 })
 
+test('转写导出：带说话人标签的 SRT 与按轮次分段纯文本', () => {
+  const speakers = [{ id: 'S1', name: '主持人' }, { id: 'S2', name: '嘉宾' }]
+  const lines = [
+    { start: 0, end: 1000, text: '欢迎来到节目，', speaker: 'S1' },
+    { start: 1000, end: 2000, text: '今天聊播客。', speaker: 'S1' },
+    { start: 2500, end: 4000, text: '谢谢邀请。', speaker: 'S2' },
+  ]
+  assert.equal(toSrt(lines, speakers), '1\n00:00:00,000 --> 00:00:01,000\n[主持人] 欢迎来到节目，\n\n2\n00:00:01,000 --> 00:00:02,000\n[主持人] 今天聊播客。\n\n3\n00:00:02,500 --> 00:00:04,000\n[嘉宾] 谢谢邀请。\n')
+  assert.equal(toText(lines, speakers), '主持人：欢迎来到节目，今天聊播客。\n\n嘉宾：谢谢邀请。\n')
+})
+
 test('热词：取话题标签和书名号，去重、限量', () => {
   assert.equal(hotwordsFromTitle('脑大 #森森酱798#头大#森森酱798 《西湖醋鱼》'), '森森酱798 头大 西湖醋鱼')
   assert.equal(hotwordsFromTitle(''), '')

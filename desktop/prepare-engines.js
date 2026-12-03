@@ -28,6 +28,7 @@ const ASR_MODEL_FILES = ['model_quant.onnx', 'model_eb_quant.onnx', 'config.yaml
 function copyAsrModels(dir) {
   const models = join(root, 'artifacts/asr-models')
   for (const name of ['seaco', 'vad', 'punc']) for (const file of ASR_MODEL_FILES) if (existsSync(join(models, name, file))) copy(join(models, name, file), join(dir, 'models', name, file))
+  if (existsSync(join(models, 'speaker', 'campplus.onnx'))) copy(join(models, 'speaker', 'campplus.onnx'), join(dir, 'models', 'speaker', 'campplus.onnx'))
   for (const name of ['seaco', 'vad', 'punc']) if (!existsSync(join(dir, 'models', name, 'model_quant.onnx'))) throw Error('缺少 ASR 模型：' + join(models, name))
 }
 function installAsr(python, dir) {

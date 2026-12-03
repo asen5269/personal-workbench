@@ -49,17 +49,54 @@ const DESKTOP_SCRIPT: &str = "window.__WORKBENCH_DESKTOP__=true;document.documen
 #[cfg(not(target_os = "macos"))]
 const DESKTOP_SCRIPT: &str = "window.__WORKBENCH_DESKTOP__=true;";
 
+#[tauri::command]
+fn pick_media_files(window: tauri::Window, kind: String, multiple: bool) -> Vec<String> {
+    let mut dialog = rfd::FileDialog::new().set_parent(&window);
+    dialog = match kind.as_str() {
+        "video" => dialog
+            .set_title("选择视频文件")
+            .add_filter("视频文件", &["mp4", "mov", "webm", "m4v"]),
+        "image" => dialog
+            .set_title("选择图片文件")
+            .add_filter("图片文件", &["png", "jpg", "jpeg", "webp"]),
+        _ => dialog
+            .set_title("选择本地素材")
+            .add_filter("媒体文件", &["mp4", "mov", "webm", "m4v", "png", "jpg", "jpeg", "webp"]),
+    };
+    let chosen = if multiple {
+        dialog.pick_files().unwrap_or_default()
+    } else {
+        dialog.pick_file().into_iter().collect()
+    };
+    chosen
+        .into_iter()
+        .map(|p| dunce::canonicalize(&p).unwrap_or(p).to_string_lossy().into_owned())
+        .collect()
+}
+
+#[tauri::command]
+fn pick_directory(window: tauri::Window, title: Option<String>) -> Option<String> {
+    rfd::FileDialog::new()
+        .set_title(title.as_deref().unwrap_or("选择文件夹"))
+        .set_parent(&window)
+        .pick_folder()
+        .map(|p| dunce::canonicalize(&p).unwrap_or(p).to_string_lossy().into_owned())
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .manage(island::Island::default())
+        .manage(island::IslandPlacement::default())
         .manage(island::DropGrant::default())
         .manage(island::DragOffset::default())
-        .manage(island::Chin::default())
         .manage(pet::Pet::default())
         .invoke_handler(tauri::generate_handler![
             island::island_publish,
             island::island_ready,
             island::island_expand,
+            island::island_drag_start,
+            island::island_drag_move,
+            island::island_drag_end,
             island::island_action,
             island::island_trash,
             island::island_pointer_inside,
@@ -76,25 +113,27 @@ fn main() {
             pet::pet_menu,
             pet::pet_action,
             pet::pet_trash,
+            pick_media_files,
+            pick_directory,
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             {
                 use tauri::menu::{AboutMetadata, Menu, PredefinedMenuItem, Submenu};
                 let menu = Menu::with_items(app, &[
-                    &Submenu::with_items(app, "个人工作台", true, &[
-                        &PredefinedMenuItem::about(app, Some("关于个人工作台"), Some(AboutMetadata {
-                            name: Some("个人工作台".into()),
+                    &Submenu::with_items(app, "磨坊工作台", true, &[
+                        &PredefinedMenuItem::about(app, Some("关于磨坊工作台"), Some(AboutMetadata {
+                            name: Some("磨坊工作台".into()),
                             version: Some(app.package_info().version.to_string()),
                             ..Default::default()
                         }))?,
                         &PredefinedMenuItem::separator(app)?,
                         &PredefinedMenuItem::services(app, Some("服务"))?,
                         &PredefinedMenuItem::separator(app)?,
-                        &PredefinedMenuItem::hide(app, Some("隐藏个人工作台"))?,
+                        &PredefinedMenuItem::hide(app, Some("隐藏磨坊工作台"))?,
                         &PredefinedMenuItem::hide_others(app, Some("隐藏其他应用"))?,
                         &PredefinedMenuItem::separator(app)?,
-                        &PredefinedMenuItem::quit(app, Some("退出个人工作台"))?,
+                        &PredefinedMenuItem::quit(app, Some("退出磨坊工作台"))?,
                     ])?,
                     &Submenu::with_items(app, "文件", true, &[
                         &PredefinedMenuItem::close_window(app, Some("关闭窗口"))?,
@@ -148,6 +187,12 @@ fn main() {
                     .env("WORKBENCH_READY_FILE", &ready)
                     .stdout(Stdio::from(log.try_clone()?))
                     .stderr(Stdio::from(log));
+                #[cfg(unix)]
+                {
+                    use std::os::unix::process::CommandExt;
+                    // 让后端及其派生子进程（如 FFmpeg / Python）运行在独立进程组中，退出时可整体回收
+                    command.process_group(0);
+                }
                 hidden(&mut command);
                 let mut child = command.spawn()?;
                 let start = Instant::now();
@@ -248,10 +293,15 @@ fn main() {
                     _ => true,
                 }
             })
-            .title("个人工作台")
+            .title("磨坊工作台")
             .inner_size(1360.0, 900.0)
             .min_inner_size(900.0, 640.0)
             .initialization_script(DESKTOP_SCRIPT);
+            let main = if let Some(icon) = app.default_window_icon() {
+                main.icon(icon.clone())?
+            } else {
+                main
+            };
             // macOS：去掉灰色标题栏，红黄绿三个按钮浮在侧栏左上角，内容一直铺到窗口顶部。
             // 页面据 data-titlebar="overlay" 给按钮让出位置，并用 data-tauri-drag-region 标出能拖动窗口的地方。
             #[cfg(target_os = "macos")]
@@ -260,6 +310,21 @@ fn main() {
                 .hidden_title(true)
                 .traffic_light_position(tauri::LogicalPosition::new(28.0, 27.0));
             let main = main.build()?;
+            // macOS：点红色按钮只隐藏主窗口，应用留在后台（灵动岛、桌宠、提醒照常），点 Dock 图标回来，⌘Q 才真正退出。
+            // 全屏时先退出全屏再隐藏，否则会留下一个黑色的空桌面。
+            #[cfg(target_os = "macos")]
+            {
+                let window = main.clone();
+                main.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        if window.is_fullscreen().unwrap_or(false) {
+                            let _ = window.set_fullscreen(false);
+                        }
+                        let _ = window.hide();
+                    }
+                });
+            }
             #[cfg(windows)]
             chat::start();
             if let Err(error) = island::create(
@@ -275,7 +340,7 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("无法启动个人工作台");
+        .expect("无法启动磨坊工作台");
     app.run(|handle, event| {
         // macOS：主窗口被隐藏后，点击 Dock 图标把它带回来
         #[cfg(target_os = "macos")]
@@ -296,6 +361,22 @@ fn main() {
                             c.args(["/PID", &child.id().to_string(), "/T", "/F"]);
                             hidden(&mut c);
                             let _ = c.output();
+                        }
+                        #[cfg(unix)]
+                        {
+                            // 先向整个进程组发送 SIGTERM，给后端留出优雅关闭与 SQLite 落盘时间
+                            let pgid = format!("-{}", child.id());
+                            let _ = Command::new("/bin/kill").args(["-TERM", "--", &pgid]).status();
+                            let deadline = Instant::now() + Duration::from_millis(1500);
+                            while Instant::now() < deadline {
+                                if matches!(child.try_wait(), Ok(Some(_))) {
+                                    break;
+                                }
+                                std::thread::sleep(Duration::from_millis(50));
+                            }
+                            if matches!(child.try_wait(), Ok(None)) {
+                                let _ = Command::new("/bin/kill").args(["-KILL", "--", &pgid]).status();
+                            }
                         }
                         let _ = child.kill();
                         let _ = child.wait();

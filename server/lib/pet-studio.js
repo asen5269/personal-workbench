@@ -1,7 +1,7 @@
 // 桌宠工坊：说一句想要什么（可以附一张自家宠物的照片），自动生成整套桌宠素材，一键换上。
 // 流程（调用 OpenAI 协议图片接口，透明背景 PNG）：
 //   1. 设计形象：文字生成待机图；有照片时以照片为参考；“在上一只基础上改”时以上一只的待机图为参考
-//   2. 以待机图为参考并行生成：睡觉、开心、跟音乐摇摆、被拎起来 4 张静态图，走路、待机的 2×2 动画帧
+//   2. 以待机图为参考并行生成：睡觉、开心、被拎起来 3 张静态图，走路、待机的 2×2 动画帧
 //   3. 以睡觉图为参考生成睡觉的 2×2 动画帧
 //   4. 切帧、按待机大小统一比例、对齐，拼成序列帧（pet-sprites.js）；每个动作的图一做好就拼，页面上马上能看到
 // 宫格动画帧没画成 4 个分开的角色时自动重试一次，还不行就用静态图代替并提示。
@@ -34,7 +34,7 @@ const HISTORY = 30
 const PARALLEL = 3
 const CONFIG_HINT = '桌宠工坊的接口设置里'
 const ID = /^[0-9a-f-]{36}$/
-const FILE = /^(photo|base|out-(idle|walk|sleep|happy|dance|drag))\.png$/
+const FILE = /^(photo|base|out-(idle|walk|sleep|happy|drag))\.png$/
 
 // ---------- 提示词 ----------
 const TRANSPARENT = 'Isolated on a fully transparent background: no floor, no ground shadow, no text, no border, no frame.'
@@ -59,7 +59,6 @@ export const STEPS = {
   base: { label: '设计形象' },
   sleepStill: { label: '睡觉', ref: 'base', prompt: () => `The character is fast asleep, curled up in a cozy ball lying on its belly with eyes fully closed, chin resting on its front paws or arms, tail (if any) wrapped around its body. Peaceful. ${SAME} Side view, facing right. Whole character visible, centered, resting at the bottom of the frame. ${TRANSPARENT}` },
   happy: { label: '开心', ref: 'base', prompt: () => `The character is happy and playful: hopping up with its front paws or arms lifted, tail (if any) held high, ears (if any) perked forward, eyes bright and slightly squinted with joy, mouth slightly open. ${SAME} Side view, facing right. Whole character visible and centered, feet near the bottom of the frame. ${TRANSPARENT}` },
-  dance: { label: '跟音乐摇摆', ref: 'base', prompt: () => `The character is grooving to music: sitting upright, body swaying and leaning to one side, head tilted happily, one front paw or arm raised in the air as if dancing, eyes half-closed and content. ${SAME} Whole character visible, centered, sitting at the bottom of the frame. ${TRANSPARENT} No music notes.` },
   drag: { label: '被拎起来', ref: 'base', prompt: () => `The character is being lifted up by an invisible hand from behind its shoulders, hanging in the air: body stretched vertically, all limbs dangling loosely, tail (if any) hanging straight down, eyes wide open looking surprised. Do not show any hand or person. ${SAME} Whole character visible and centered. ${TRANSPARENT}` },
   // 支持任意尺寸的模型先画 12 帧（4×3）；画不对再退回 4 帧（2×2）
   walkGrid: { label: '走路动画', ref: 'base', grid: true, wide: { prompt: () => WALK12, strict: STRICT12, cols: 4, rows: 3, size: '2368x1776' }, prompt: () => GRID('Every copy is walking in side view facing right, at the same size and position within its quarter, feet on the same baseline near the bottom of the quarter.', 'top-left = right front leg forward and left hind leg forward; top-right = legs passing under the body; bottom-left = left front leg forward and right hind leg forward; bottom-right = legs passing under the body again. Head level.') },
@@ -67,7 +66,7 @@ export const STEPS = {
   sleepGrid: { label: '睡觉动画', ref: 'sleepStill', grid: true, prompt: () => GRID('Every copy is curled up asleep in the same pose as the reference with eyes closed, resting on the same baseline.', 'top-left = reference pose; top-right = back rounded a little higher as it breathes in; bottom-left = back at its highest, one ear slightly twitched; bottom-right = back lowered again, tail tip flicked slightly.') },
   compose: { label: '拼成序列帧' },
 }
-const GENERATE_ORDER = ['sleepStill', 'happy', 'dance', 'drag', 'walkGrid', 'idleGrid']
+const GENERATE_ORDER = ['sleepStill', 'happy', 'drag', 'walkGrid', 'idleGrid']
 
 // 每个动作：用哪些步骤、在画布上多高（相对待机）、动画帧的顺序和帧率
 export const MOTIONS = {
@@ -78,7 +77,6 @@ export const MOTIONS = {
   // 睡觉 maxLength：躺着的长度不超过站着时较长的一边（猫团子不受影响，躺下的人不会比站着还长）
   sleep: { label: '睡觉', steps: ['sleepStill', 'sleepGrid'], ratio: 0.62, maxLength: 1, grid: 'sleepGrid', still: 'sleepStill', order: [1, 2, 3, 2, 1, 2, 3, 2, 1, 4], fps: 3, anchor: 'right' },
   happy: { label: '开心', steps: ['happy'], ratio: 1.12, still: 'happy' },
-  dance: { label: '跟音乐摇摆', steps: ['dance'], ratio: 1.1, still: 'dance' },
   drag: { label: '被拎起来', steps: ['drag'], ratio: 1.17, still: 'drag' },
 }
 
@@ -124,6 +122,9 @@ export function registerPetStudio(app, { petStore, fetchImpl = fetch, directory 
         const job = JSON.parse(await readFile(join(dir(name), 'job.json'), 'utf8'))
         // 旧记录里的英文网络错误（terminated 等）换成中文提示
         for (const step of job.steps) if (step.error) step.error = friendlyError(step.error)
+        // 旧记录里已经去掉的动作（跟音乐摇摆）不再显示
+        job.steps = job.steps.filter(step => STEPS[step.key])
+        for (const slot of Object.keys(job.outputs || {})) if (!MOTIONS[slot]) delete job.outputs[slot]
         // 后端重启时还在跑的任务已经中断
         if (job.status === 'running') {
           job.status = 'failed'; job.error = '后端重启过，这次生成中断了，可以重做没完成的动作'

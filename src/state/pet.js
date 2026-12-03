@@ -1,9 +1,10 @@
 import { reactive, ref, watch } from 'vue'
 import { currentTheme } from './theme.js'
-import { music } from './music.js'
 import { activities, runActivityAction } from './activities.js'
 import { islandNotices, runIslandNotice } from './island-notices.js'
 import { PET_SPEEDS, clampSize, finishedJobs, jobBubble } from '../utils/pet-brain.js'
+import { router } from '../router.js'
+import { dispatchImageDropAction } from './pending-image-drop.js'
 
 // 桌宠偏好：存在浏览器里，随客户端设置一起备份。素材图片存在服务端（/api/pet），不进备份。
 const KEY = 'workbench-pet-settings'
@@ -19,7 +20,6 @@ export const petSettings = reactive({
   facing: saved.facing === 'left' ? 'left' : 'right',
   react: {
     reminders: saved.react?.reminders !== false,
-    music: saved.react?.music !== false,
     jobs: saved.react?.jobs !== false,
   },
 })
@@ -46,13 +46,16 @@ export async function connectPet() {
 
   await bridge.event.listen('pet-action', ({ payload }) => {
     if (payload?.action === 'hide') petSettings.enabled = false
-    if (payload?.action === 'bubble') handlers.get(payload.id)?.()
+    if (payload?.action === 'bubble') {
+      if (dispatchImageDropAction(payload.id, router)) return
+      handlers.get(payload.id)?.()
+    }
   })
 
   watch(
-    () => [petSettings.enabled, petSettings.size, petSettings.walk, petSettings.speed, petSettings.facing, petSettings.react.music && music.playing, petAssetsVersion.value, currentTheme.value],
-    ([enabled, size, walk, speed, facing, dancing, assets, theme]) => {
-      bridge.core.invoke('pet_publish', { state: { enabled, size, walk, speed, facing, dancing, assets, theme } })
+    () => [petSettings.enabled, petSettings.size, petSettings.walk, petSettings.speed, petSettings.facing, petAssetsVersion.value, currentTheme.value],
+    ([enabled, size, walk, speed, facing, assets, theme]) => {
+      bridge.core.invoke('pet_publish', { state: { enabled, size, walk, speed, facing, assets, theme } })
         .catch(error => console.warn('桌宠同步失败', error))
     },
     { immediate: true },

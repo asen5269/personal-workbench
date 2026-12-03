@@ -3,17 +3,22 @@
 // 生成在后台跑（可能一两分钟），这里轮询任务；刷新页面会接上还在跑的任务，已经生成好的图片都在历史里。
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox, ElPopover, ElTooltip } from 'element-plus'
-import { IconSparkles, IconSettings, IconPhotoPlus, IconX, IconDownload, IconCopy, IconTrash, IconPlayerStop, IconInfoCircle, IconPhotoEdit, IconRefresh, IconPhoto, IconChevronRight, IconWand, IconArrowBackUp, IconChevronDown, IconAlertTriangle, IconFolderOpen } from '@tabler/icons-vue'
+import { IconSparkles, IconSettings, IconPhotoPlus, IconX, IconDownload, IconCopy, IconTrash, IconPlayerStop, IconInfoCircle, IconPhotoEdit, IconRefresh, IconPhoto, IconChevronRight, IconWand, IconArrowBackUp, IconChevronDown, IconAlertTriangle, IconFolderOpen, IconFolderPlus } from '@tabler/icons-vue'
 import AppDialog from '../components/AppDialog.vue'
-import StudioConfig from '../components/studio/StudioConfig.vue'
 import StudioSegmented from '../components/studio/StudioSegmented.vue'
 import StudioStepper from '../components/studio/StudioStepper.vue'
+import StudioPromptEditor from '../components/studio/StudioPromptEditor.vue'
+import StudioModelPicker from '../components/studio/StudioModelPicker.vue'
+import { ASSET_CATEGORIES, assetToDataUrl, uploadAiAsset } from '../state/ai-assets.js'
+import { imageReferences, restoreImageAssetRefs } from '../state/studio-refs.js'
 import { readAiConfig, aiConfigured } from '../state/ai-config.js'
 import { openSettings } from '../state/ui.js'
 import { RATIOS, imageSize, matchSize, ratioShape, sizeLabel } from '../utils/image-size.js'
 import { imageModelCaps } from '../utils/image-models.js'
 import { refreshServerJobs } from '../state/island-server-jobs.js'
+import { modelConfigRevision } from '../state/model-config.js'
 import { readStudioConfig, studioConfigured, fileToDataUrl, blobToDataUrl, MAX_REFERENCE_BYTES, REFERENCE_TYPES, formatSeconds, formatTime } from '../state/studio-config.js'
+import { pendingImageDrop, consumePendingImageDrop } from '../state/pending-image-drop.js'
 
 // 桌面端点下载会弹出系统的「存储为」对话框，所以按钮叫“另存为”；浏览器里按浏览器的下载设置走，仍叫“下载”
 const isDesktop = Boolean(window.__WORKBENCH_DESKTOP__)
@@ -36,6 +41,7 @@ const saved = restore()
 const oldMatch = typeof saved.size === 'string' && saved.size ? matchSize(saved.size) : null
 const inRange = (value, min, max, fallback) => Number.isInteger(value) && value >= min && value <= max ? value : fallback
 const form = reactive({
+  modelId: typeof saved.modelId === 'string' ? saved.modelId : '',
   prompt: saved.prompt || '',
   n: inRange(saved.n, 1, 10, 1),
   ratio: RATIOS.includes(saved.ratio) ? saved.ratio : oldMatch?.ratio ?? 'auto',
@@ -73,7 +79,7 @@ const qualityNote = computed(() => caps.value.qualities.includes('xhigh')
   ? '质量越高越慢、越贵。超高（xhigh）、最高（max）只有 gpt-image-2.5 及以上的模型支持。输出 SVG 时，质量控制的是生成矢量图之前的内部参考图。'
   : `${caps.value.label}的质量只有低、中、高；超高、最高需要 gpt-image-2.5 及以上的模型。质量越高越慢、越贵。`)
 const configTip = computed(() => configured.value
-  ? `接口设置 · ${caps.value.label}`
+  ? `模型配置 · ${caps.value.label}`
   : '还没有配置图片接口。点这里填写 OpenAI 协议的接口地址、API Key 和模型名称（如 gpt-image-2），Key 只保存在这台设备的浏览器里。')
 const historyNote = '最多保留最近 200 张。图片保存在数据目录的 generated/images 里，不包含在数据备份中。'
 const gifSeconds = computed(() => (form.frameCount * form.frameDuration / 1000).toFixed(form.frameCount * form.frameDuration % 1000 ? 1 : 0))
@@ -87,7 +93,7 @@ const settingsNote = computed(() => [
 ].filter(Boolean).join('\n'))
 watch(form, value => { try { localStorage.setItem(FORM_KEY, JSON.stringify(value)) } catch {} }, { deep: true })
 
-const config = ref(readStudioConfig('image'))
+const config = computed(() => (modelConfigRevision.value, readStudioConfig('image', form.modelId))) // 在“设置 → 模型配置”或页面下拉里切换，这里马上更新
 const configured = computed(() => studioConfigured(config.value))
 // 按用户填的模型名判断支持哪些参数：不支持的选项不显示，已选的值不再适用时回到“自动”
 const caps = computed(() => imageModelCaps(config.value.model))
@@ -103,8 +109,7 @@ const qualityChoices = computed(() => qualityOptions.filter(o => caps.value.qual
 const tierChoices = computed(() => tierOptions.filter(o => caps.value.tiers.includes(o.value)))
 const formatChoices = computed(() => formats.filter(f => caps.value.formats.includes(f.value)))
 const backgroundChoices = computed(() => backgrounds.filter(b => b.value !== 'transparent' || caps.value.transparent))
-const configOpen = ref(false)
-const references = ref([])   // { id, name, dataUrl }
+const references = imageReferences // { id, name, dataUrl, assetId? }，跨页面切换保留
 const jobs = ref([])         // 正在生成的任务：{ id, prompt, n, started, error }
 const items = ref([])        // 历史里的图片
 const loading = ref(true)
@@ -132,7 +137,7 @@ const canSubmit = computed(() => form.prompt.trim() && form.prompt.length <= MAX
 const editing = computed(() => references.value.length > 0)
 
 // ───── 优化提示词 ─────
-// 用“设置 → API 配置”里的对话模型把想法改写成更具体的图片提示词；改写前的原文留着，可以一键还原
+// 用“设置 → 模型配置”里的对话模型把想法改写成更具体的图片提示词；改写前的原文留着，可以一键还原
 const optimizing = ref(false)
 const undo = ref(null) // { before, after }
 let optimizeAbort = null
@@ -140,7 +145,7 @@ async function optimize() {
   const prompt = form.prompt.trim()
   if (!prompt || optimizing.value) return
   const chat = readAiConfig()
-  if (!aiConfigured(chat)) { ElMessage.warning('优化提示词要用对话模型，请先在“设置 → API 配置”里填写接口地址、API Key 和模型名称'); openSettings('api'); return }
+  if (!aiConfigured(chat)) { ElMessage.warning('优化提示词要用对话模型，请先在“设置 → 模型配置”里填写接口地址、API Key 和模型名称'); openSettings('models', 'chat'); return }
   optimizing.value = true
   optimizeAbort = new AbortController()
   try {
@@ -167,6 +172,25 @@ async function addFiles(list) {
 }
 function pick(event) { addFiles([...event.target.files]); event.target.value = '' }
 function drop(event) { dragging.value = false; addFiles([...event.dataTransfer.files]) }
+async function attachAssetRef(asset) {
+  let idx = references.value.findIndex(r => r.assetId === asset.id)
+  if (idx < 0) {
+    if (references.value.length >= MAX_REFERENCES) {
+      ElMessage.warning(`参考图最多 ${MAX_REFERENCES} 张`)
+      return 0
+    }
+    try {
+      const dataUrl = await assetToDataUrl(asset)
+      references.value.push({ id: crypto.randomUUID(), assetId: asset.id, name: asset.name, dataUrl })
+      idx = references.value.length - 1
+    } catch (e) {
+      ElMessage.error(e.message)
+      return 0
+    }
+  }
+  return idx + 1
+}
+const plainPrompt = text => String(text || '').replace(/[@＠](图\d+)/g, '$1')
 async function useAsReference(item) {
   if (references.value.length >= MAX_REFERENCES) { ElMessage.warning(`参考图最多 ${MAX_REFERENCES} 张`); return }
   try {
@@ -175,6 +199,37 @@ async function useAsReference(item) {
     preview.value = null
     ElMessage.success('已加入参考图，接着写要怎么改')
   } catch { ElMessage.error('读取图片失败') }
+}
+
+const assetCategoryOptions = ASSET_CATEGORIES.filter(c => c.value !== 'all')
+const assetDialog = reactive({ open: false, saving: false, item: null, name: '', category: 'other', tags: '' })
+const defaultAssetName = prompt => String(prompt || '').replace(/\s+/g, ' ').trim().slice(0, 24) || '生成图片'
+function openSaveAsset(item) {
+  assetDialog.item = item
+  assetDialog.name = defaultAssetName(item.prompt)
+  assetDialog.category = 'other'
+  assetDialog.tags = ''
+  assetDialog.open = true
+}
+async function confirmSaveAsset() {
+  if (assetDialog.saving || !assetDialog.item) return
+  const name = assetDialog.name.trim()
+  if (!name) { ElMessage.warning('资产名称不能为空'); return }
+  assetDialog.saving = true
+  try {
+    const res = await fetch(fileUrl(assetDialog.item))
+    if (!res.ok) throw Error('读取图片失败')
+    const blob = await res.blob()
+    if (blob.size > 20 * 1024 * 1024) throw Error('图片超过 20MB，无法存入资产库')
+    const dataUrl = await blobToDataUrl(blob)
+    await uploadAiAsset({ name, category: assetDialog.category, tags: assetDialog.tags.trim(), dataUrl })
+    assetDialog.open = false
+    ElMessage.success('已存入资产库，输入 @ 可直接引用')
+  } catch (e) {
+    ElMessage.error('存入资产库失败：' + (e.message || '请稍后重试'))
+  } finally {
+    assetDialog.saving = false
+  }
 }
 
 // ───── 任务 ─────
@@ -233,12 +288,12 @@ async function lost(job) {
 }
 
 async function submit() {
-  if (!configured.value) { configOpen.value = true; return }
+  if (!configured.value) { openSettings('models', 'image'); return }
   if (!canSubmit.value) return
   try {
     const { id } = await api('/api/images/generate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ config: config.value, prompt: form.prompt, n: effectiveN.value, size: effectiveSize.value, quality: effectiveQuality.value, background: form.background, outputFormat: form.outputFormat, complexity: form.complexity, frameCount: form.frameCount, frameDurationMs: form.frameDuration, svgModel: form.svgModel.trim(), references: references.value.map(r => r.dataUrl) }),
+      body: JSON.stringify({ config: config.value, prompt: plainPrompt(form.prompt), n: effectiveN.value, size: effectiveSize.value, quality: effectiveQuality.value, background: form.background, outputFormat: form.outputFormat, complexity: form.complexity, frameCount: form.frameCount, frameDurationMs: form.frameDuration, svgModel: form.svgModel.trim(), references: references.value.map(r => r.dataUrl) }),
     })
     const job = reactive({ id, prompt: form.prompt.trim(), n: effectiveN.value, started: Date.now(), error: '' })
     jobs.value.unshift(job)
@@ -306,7 +361,23 @@ async function restoreJobs() {
   if (jobs.value.length) startClock()
 }
 
+async function applyDroppedImages() {
+  if (pendingImageDrop.value?.target !== 'generate') return
+  try {
+    const files = await consumePendingImageDrop('generate')
+    if (files.length) {
+      const before = references.value.length
+      await addFiles(files)
+      const added = references.value.length - before
+      if (added > 0) ElMessage.success(`已自动加入 ${added} 张参考图`)
+    }
+  } catch (e) { ElMessage.error(e.message) }
+}
+
+watch(pendingImageDrop, applyDroppedImages)
 onMounted(async () => {
+  restoreImageAssetRefs()
+  applyDroppedImages()
   await loadHistory()
   restoreJobs()
 })
@@ -320,9 +391,15 @@ onBeforeUnmount(() => { for (const stop of pollers.values()) stop(); pollers.cle
         <section class="studio-group">
           <div class="studio-group-head"><h2>提示词</h2><small :class="{ 'is-over': form.prompt.length > MAX_PROMPT }">{{ form.prompt.length }} / {{ MAX_PROMPT }}</small></div>
           <div class="studio-box">
-            <el-input v-model="form.prompt" type="textarea" class="studio-textarea is-bare" :autosize="{ minRows: 5, maxRows: 14 }" aria-label="提示词"
-              :placeholder="editing ? '描述想怎么修改参考图，例如：把背景换成雨夜的街道，保留人物' : '描述想要的画面：主体、场景、风格、光线、构图，越具体越好'"
-              :disabled="optimizing" @keydown.enter.ctrl.prevent="submit" @keydown.enter.meta.prevent="submit" />
+            <StudioPromptEditor
+              v-model="form.prompt"
+              :references="references"
+              :attach-asset="attachAssetRef"
+              :disabled="optimizing"
+              aria-label="提示词"
+              :placeholder="editing ? '描述想怎么修改参考图，输入 @ 可引用资产库素材' : '描述想要的画面：主体、场景、风格、光线、构图，输入 @ 可引用资产库素材'"
+              @submit="submit"
+            />
             <div class="studio-box-tools">
               <el-tooltip v-if="undo && form.prompt === undo.after" content="还原为优化前的提示词" placement="top" popper-class="studio-tip" :show-after="150">
                 <button type="button" class="studio-icon" aria-label="还原为优化前的提示词" @click="restorePrompt"><IconArrowBackUp :size="18" aria-hidden="true" /></button>
@@ -364,12 +441,8 @@ onBeforeUnmount(() => { for (const stop of pollers.values()) stop(); pollers.cle
                 <button type="button" class="studio-info" aria-label="设置说明"><IconInfoCircle :size="16" aria-hidden="true" /></button>
               </el-tooltip>
             </h2>
-            <!-- 模型名放在“设置”标题右边；还没配置接口时变成提醒色，悬停看说明 -->
-            <el-tooltip :content="configTip" placement="top" popper-class="studio-tip" :show-after="150">
-              <button type="button" class="studio-pill is-small" :class="{ 'is-warn': !configured }" :aria-label="configured ? `接口设置：${config.model}` : '还没有配置图片接口，点这里设置'" @click="configOpen = true">
-                <IconSettings :size="14" aria-hidden="true" /><span>{{ configured ? config.model : '配置接口' }}</span>
-              </button>
-            </el-tooltip>
+            <!-- 模型选择放在“设置”标题右边；支持在多个已启用图片模型间切换 -->
+            <StudioModelPicker v-model="form.modelId" kind="image" :tip="configTip" />
           </div>
           <div class="studio-list">
             <el-popover trigger="click" placement="bottom" :width="360" :show-arrow="false" :offset="6" :hide-after="0" transition="studio-pop" popper-class="studio-panel-popper">
@@ -500,6 +573,7 @@ onBeforeUnmount(() => { for (const stop of pollers.values()) stop(); pollers.cle
         <div v-if="preview" class="studio-actions">
           <el-button class="studio-tint is-solid" tag="a" :href="fileUrl(preview) + '?download=1'" download><IconDownload :size="16" aria-hidden="true" />{{ isDesktop ? '另存为' : '下载' }}</el-button>
           <el-button v-if="referenceable(preview)" class="studio-tint" @click="useAsReference(preview)"><IconPhotoEdit :size="16" aria-hidden="true" />作为参考图</el-button>
+          <el-button v-if="referenceable(preview)" class="studio-tint" @click="openSaveAsset(preview)"><IconFolderPlus :size="16" aria-hidden="true" />存入资产库</el-button>
           <el-button class="studio-tint" @click="reuse(preview)"><IconRefresh :size="16" aria-hidden="true" />复用提示词</el-button>
           <el-tooltip content="复制提示词" placement="top" popper-class="studio-tip">
             <el-button class="studio-tint is-icon" aria-label="复制提示词" @click="copy(preview.prompt, '提示词')"><IconCopy :size="16" aria-hidden="true" /></el-button>
@@ -514,6 +588,24 @@ onBeforeUnmount(() => { for (const stop of pollers.values()) stop(); pollers.cle
       </template>
     </AppDialog>
 
-    <StudioConfig v-model="configOpen" kind="image" @saved="config = $event" />
+    <AppDialog v-model="assetDialog.open" title="存入资产库" :width="440">
+      <el-form label-position="top" @submit.prevent="confirmSaveAsset">
+        <el-form-item label="资产名称（@ 引用时显示）">
+          <el-input v-model="assetDialog.name" maxlength="100" placeholder="例如：女大学生穿搭、雨夜骑楼" />
+        </el-form-item>
+        <el-form-item label="分类">
+          <el-select v-model="assetDialog.category" style="width: 100%">
+            <el-option v-for="c in assetCategoryOptions" :key="c.value" :value="c.value" :label="c.label" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="标签（可选，用于搜索）">
+          <el-input v-model="assetDialog.tags" maxlength="200" placeholder="例如：穿搭, 白底, 角色" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="assetDialog.open = false">取消</el-button>
+        <el-button type="primary" :loading="assetDialog.saving" @click="confirmSaveAsset">存入</el-button>
+      </template>
+    </AppDialog>
   </section>
 </template>

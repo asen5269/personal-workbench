@@ -12,6 +12,8 @@ export const OVERVIEW_CARDS = [
   { id: 'knowledge', name: '最近阅读与资料' },
   { id: 'tools', name: '常用工具' },
   { id: 'hub', name: '信息管理汇总' },
+  { id: 'media', name: '自媒体数据' },
+  { id: 'finance', name: '金融看板' },
 ]
 export const COLUMNS = [
   { id: 'strip', name: '小卡片区' },
@@ -23,7 +25,7 @@ export const COLUMNS = [
 const KEY = 'workbench-overview-layout'
 // 习惯打卡、倒数日默认不显示（可在「自定义总览」里重新加回来）。番茄专注已移除，旧布局里的它会被丢掉
 const RETIRED = ['habits', 'countdown']
-const DEFAULT = { strip: ['notes', 'feed'], left: ['websearch', 'tasks'], right: ['snippets', 'knowledge', 'tools'], bottom: ['hub'], hidden: [...RETIRED] }
+const DEFAULT = { strip: ['media', 'finance', 'notes', 'feed'], left: ['websearch', 'tasks'], right: ['snippets', 'knowledge', 'tools'], bottom: ['hub'], hidden: [...RETIRED] }
 const VERSION = 3
 
 /** 旧版布局升级：v2 把默认属于小卡片区的卡片挪进去（接在已有的后面），隐藏的保持隐藏；v3 把上面三张卡片放进「不显示」 */

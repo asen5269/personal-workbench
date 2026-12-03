@@ -4,7 +4,7 @@
  *   聚焦：主题色细边 --color-focus-line + 3px 柔和光晕 --color-focus-halo（鼠标和键盘一致）
  * 聚焦样式画在外层框上，里面真正的 <input> 不再画全局焦点框，避免出现方形双框。
  * 需要「无框」内联编辑时：Element 组件加 class="is-bare"，原生 input/textarea 加 data-bare，由外层容器自己表现聚焦。
- * 播放器倍速、音乐音质这两个紧凑选择器有自己的样式，不参与统一。
+ * 播放器倍速这个紧凑选择器有自己的样式，不参与统一。
  */
 
 /* ---------- Element：input / textarea / input-number / 单日期（真实边框） ---------- */
@@ -31,11 +31,11 @@
 }
 
 /* ---------- Element：select（Element 用 box-shadow 画边，这里沿用，避免尺寸变化） ---------- */
-:root body .el-select:not(.is-bare):not(.player-speed-select):not(.music-dock-quality) .el-select__wrapper{
+:root body .el-select:not(.is-bare):not(.player-speed-select) .el-select__wrapper{
   box-shadow:inset 0 0 0 1px var(--color-field-line)!important;
   transition:box-shadow var(--duration) var(--ease)!important;
 }
-:root body .el-select:not(.is-bare):not(.player-speed-select):not(.music-dock-quality) .el-select__wrapper.is-focused{
+:root body .el-select:not(.is-bare):not(.player-speed-select) .el-select__wrapper.is-focused{
   box-shadow:inset 0 0 0 1px var(--color-focus-line),0 0 0 3px var(--color-focus-halo)!important;
 }
 

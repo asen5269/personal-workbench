@@ -1,5 +1,5 @@
 // 把安装包复制到 artifacts/release，与 engines/*.wbpack 组成离线发布目录：
-//   Windows：个人工作台_x.y.z_x64-setup.exe     macOS：个人工作台_x.y.z_aarch64.dmg
+//   Windows：磨坊工作台_x.y.z_x64-setup.exe     macOS：磨坊工作台_x.y.z_aarch64.dmg
 //   engines/<id>.wbpack（可只分发需要的引擎包）
 import { readdirSync, copyFileSync, mkdirSync, statSync, existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'

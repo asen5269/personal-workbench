@@ -10,9 +10,16 @@ const PANEL: (f64, f64) = (320.0, 204.0);
 /// 面板内容高度的上下限；macOS 下 WebKit 视口固定为上限，窗口只负责裁剪。
 const PANEL_MIN_HEIGHT: f64 = 100.0;
 const PANEL_MAX_HEIGHT: f64 = 420.0;
+/// 非 macOS 上刘海形态顶带高度（逻辑像素）与固定窗口尺寸（避免展开/收起时 resize WebView2 造成卡顿）。
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+const NON_MAC_NOTCH_HEIGHT: f64 = 28.0;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+const WIN_FIXED_WIDTH: f64 = PANEL.0;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+const WIN_FIXED_HEIGHT: f64 = PANEL_MAX_HEIGHT + NON_MAC_NOTCH_HEIGHT + 16.0;
 const MAX_ACTIVITIES: usize = 8;
 const MAX_ACTIONS: usize = 4;
-const GLOBAL_ACTIONS: [&str; 3] = ["open", "music-open", "quit"];
+const GLOBAL_ACTIONS: [&str; 3] = ["open", "quit", "reset-position"];
 const MAX_DOCK: usize = 8;
 
 const MAX_GLANCE: usize = 3;
@@ -25,23 +32,29 @@ fn is_slug(text: &str, max: usize) -> bool {
 /// - `go:<路由名>`：快捷菜单跳转页面（路由名只允许小写字母、数字和连字符）
 /// - `refresh-tasks`：岛上新增了待办，让主窗口重新读取（不弹出主窗口）
 /// - `track-transcribe:<任务编号>`：岛上拖入音视频后开始了字幕提取，让主窗口接着追踪（不弹出主窗口）
+fn is_uuid(text: &str) -> bool {
+    text.len() == 36 && text.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+}
+
 fn is_global_action(id: &str) -> bool {
     GLOBAL_ACTIONS.contains(&id)
         || id == "refresh-tasks"
         || id.strip_prefix("go:").is_some_and(|name| is_slug(name, 40))
-        || id.strip_prefix("track-transcribe:").is_some_and(|job| job.len() == 36 && job.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
+        || id.strip_prefix("track-transcribe:").is_some_and(is_uuid)
+        || id.strip_prefix("drop-image:reverse:").is_some_and(is_uuid)
+        || id.strip_prefix("drop-image:generate:").is_some_and(is_uuid)
 }
 
 /// 哪些全局操作要先把主窗口带到前台：只有“打开某处”类的；后台操作不打扰你。
 fn reveals_main(id: &str) -> bool {
-    matches!(id, "open" | "music-open") || id.starts_with("go:")
+    id == "open" || id.starts_with("go:") || id.starts_with("drop-image:")
 }
 
 fn clamp_panel_height(height: Option<f64>) -> f64 {
     height.unwrap_or(PANEL_MIN_HEIGHT).clamp(PANEL_MIN_HEIGHT, PANEL_MAX_HEIGHT)
 }
 
-/// 灵动岛上的一项活动。Rust 只负责校验和转发，具体含义（音乐、下载、转写……）由前端决定。
+/// 灵动岛上的一项活动。Rust 只负责校验和转发，具体含义（下载、转写、提醒……）由前端决定。
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ActivityItem {
@@ -61,7 +74,7 @@ pub struct ActivityItem {
     total: u64,
     priority: i32,
     cover: String,
-    /// 某一类活动专用的附加数据（例如音乐的播放时间）
+    /// 某一类活动专用的附加数据
     extra: serde_json::Value,
     actions: Vec<ActionDef>,
 }
@@ -84,6 +97,18 @@ pub struct GlanceLine {
     route: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct IslandPosition {
+    pub x: f64,
+    pub y: f64,
+}
+
+impl IslandPosition {
+    fn is_valid(self) -> bool {
+        self.x.is_finite() && self.y.is_finite() && self.x.abs() <= 100_000.0 && self.y.abs() <= 100_000.0
+    }
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct IslandState {
@@ -102,21 +127,55 @@ pub struct IslandState {
     glance: Vec<GlanceLine>,
     /// 鼠标停在岛上一会儿就自动展开
     hover: bool,
-    /// notch：贴着屏幕顶边的黑条（有刘海时包住刘海）| capsule：浮在屏幕顶部的药丸。只影响 macOS
+    /// notch：贴着屏幕顶边的刘海条（有刘海的 Mac 包住刘海）| capsule：浮在屏幕顶部的药丸
     shape: String,
     /// 皮肤（black / cream / glass-light / glass-dark / cloud），只是转给岛的页面
     skin: String,
+    /// 自定义位置（逻辑像素：水平中心 X、顶边 Y）；None 表示默认屏幕顶部居中
+    position: Option<IslandPosition>,
     activities: Vec<ActivityItem>,
 }
 
 impl Default for IslandState {
     fn default() -> Self {
-        Self { theme: String::new(), enabled: true, pinned: false, peek: true, keep_alive: false, dock: Vec::new(), glance: Vec::new(), hover: true, shape: String::new(), skin: String::new(), activities: Vec::new() }
+        Self { theme: String::new(), enabled: true, pinned: false, peek: true, keep_alive: false, dock: Vec::new(), glance: Vec::new(), hover: true, shape: String::new(), skin: String::new(), position: None, activities: Vec::new() }
     }
 }
 
 #[derive(Default)]
 pub struct Island(Mutex<IslandState>);
+
+/// 灵动岛运行时布局状态：锚点、展开状态、拖动起点以及非 macOS 固定窗口的命中区。
+pub struct PlacementState {
+    anchor: (f64, f64),
+    expanded: bool,
+    panel_height: f64,
+    drag_origin: Option<(f64, f64)>,
+    file_dragging: bool,
+    hit_rect: [f64; 4],
+    last_win_size: Option<(u32, u32)>,
+    last_win_pos: Option<(i32, i32)>,
+    last_focusable: Option<bool>,
+}
+
+impl Default for PlacementState {
+    fn default() -> Self {
+        Self {
+            anchor: (0.0, 0.0),
+            expanded: false,
+            panel_height: PANEL_MIN_HEIGHT,
+            drag_origin: None,
+            file_dragging: false,
+            hit_rect: [0.0, 0.0, CAPSULE.0, CAPSULE.1],
+            last_win_size: None,
+            last_win_pos: None,
+            last_focusable: None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct IslandPlacement(Mutex<PlacementState>);
 
 /// 最近一次拖进灵动岛的文件路径。只有这些路径可以被“移到回收站”，
 /// 这样网页里的脚本没法让应用去删任意文件。
@@ -129,11 +188,6 @@ const MAX_DROPPED: usize = 200;
 /// 所以坐标要补上视口和窗口的差，页面里才能按它判断鼠标落在哪个按钮上。单位是点（CSS 像素）。
 #[derive(Default)]
 pub struct DragOffset(Mutex<(f64, f64)>);
-
-/// 刘海形态收起时，刘海下面多出来的“下巴”高度（放一行歌词）。由岛页面通过 island_expand 设置。
-#[derive(Default)]
-pub struct Chin(Mutex<f64>);
-const MAX_CHIN: f64 = 40.0;
 
 fn capsule_shape(app: &AppHandle) -> bool {
     app.state::<Island>().0.lock().unwrap().shape == "capsule"
@@ -167,6 +221,7 @@ pub fn grant_access(app: &AppHandle, address: &str) -> tauri::Result<()> {
         events("island")
             .permission("allow-island-ready")
             .permission("allow-island-expand")
+            .permission("allow-island-drag")
             .permission("allow-island-action")
             .permission("allow-island-trash")
             .permission("allow-island-pointer")
@@ -174,12 +229,38 @@ pub fn grant_access(app: &AppHandle, address: &str) -> tauri::Result<()> {
     )
 }
 
-#[derive(Clone, Copy, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 struct Notch {
     width: f64,
     height: f64,
     collapsed_width: f64,
     expanded_width: f64,
+    /// 是否紧贴屏幕顶边（拖离顶边后为 false，前端改为四周圆角）
+    docked: bool,
+}
+
+fn custom_position(app: &AppHandle) -> Option<IslandPosition> {
+    app.state::<Island>().0.lock().unwrap().position.filter(|pos| pos.is_valid())
+}
+
+/// 计算非 macOS 固定窗口内可见形状的命中矩形 [x, y, w, h]（逻辑像素）。
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn compute_non_mac_hit_rect(capsule: bool, expanded: bool, panel_height: f64, docked: bool) -> [f64; 4] {
+    let (active_w, active_h, top) = if capsule {
+        if expanded {
+            (312.0, (panel_height - 4.0).max(PANEL_MIN_HEIGHT), 4.0)
+        } else {
+            (208.0, 40.0, 4.0)
+        }
+    } else {
+        let top = if docked { 0.0 } else { 4.0 };
+        if expanded {
+            (PANEL.0, panel_height + NON_MAC_NOTCH_HEIGHT, top)
+        } else {
+            (CAPSULE.0, NON_MAC_NOTCH_HEIGHT + 8.0, top)
+        }
+    };
+    [(WIN_FIXED_WIDTH - active_w) / 2.0, top, active_w, active_h]
 }
 
 #[cfg(target_os = "macos")]
@@ -192,19 +273,34 @@ fn place_at_screen_top(main: &WebviewWindow, island: &WebviewWindow, expanded: b
     let main_window = unsafe { (main.ns_window().ok()? as *const NSWindow).as_ref()? };
     let current_screen = main_window.screen();
     let screens = NSScreen::screens(main_thread);
+    let primary_screen = screens.firstObject()?;
+    let primary_h = primary_screen.frame().size.height;
     let app = island.app_handle();
-    // 胶囊形态：不包刘海，是一颗浮在屏幕顶部的药丸，几何和 Windows 上一样（页面按“没有刘海”来画）
     let capsule = capsule_shape(app);
-    // 刘海形态优先找带刘海的屏幕；胶囊形态和刘海无关，放在主窗口所在的屏幕（主窗口隐藏时用主显示器）
-    let screen = if capsule {
-        current_screen.or_else(|| screens.firstObject())?
+    let custom = custom_position(app);
+    // 有自定义位置时找包含该点的屏幕；否则刘海形态优先找带刘海的屏幕，胶囊形态放在主窗口所在屏幕
+    let screen = if let Some(pos) = custom {
+        let appkit_y = primary_h - pos.y;
+        screens
+            .iter()
+            .find(|s| {
+                let f = s.frame();
+                pos.x >= f.origin.x
+                    && pos.x <= f.origin.x + f.size.width
+                    && appkit_y >= f.origin.y
+                    && appkit_y <= f.origin.y + f.size.height
+            })
+            .or(current_screen)
+            .unwrap_or(primary_screen)
+    } else if capsule {
+        current_screen.unwrap_or(primary_screen)
     } else {
         current_screen
             .clone()
             .filter(|screen| screen.safeAreaInsets().top > 0.0)
             .or_else(|| screens.iter().find(|screen| screen.safeAreaInsets().top > 0.0))
             .or(current_screen)
-            .or_else(|| screens.firstObject())?
+            .unwrap_or(primary_screen)
     };
     let frame = screen.frame();
     let left = screen.auxiliaryTopLeftArea();
@@ -212,7 +308,7 @@ fn place_at_screen_top(main: &WebviewWindow, island: &WebviewWindow, expanded: b
     let left_edge = left.origin.x + left.size.width;
     let right_edge = right.origin.x;
     let inset = screen.safeAreaInsets().top;
-    let (notch_width, height, center) =
+    let (raw_notch_width, height, notch_center) =
         if inset > 0.0 && left.size.width > 0.0 && right.size.width > 0.0 && right_edge > left_edge {
             (right_edge - left_edge, inset, (left_edge + right_edge) / 2.0)
         } else {
@@ -221,32 +317,51 @@ fn place_at_screen_top(main: &WebviewWindow, island: &WebviewWindow, expanded: b
                 - visible.origin.y - visible.size.height;
             (0.0, menu_height.max(24.0), frame.origin.x + frame.size.width / 2.0)
         };
-    let available = 2.0 * (center - frame.origin.x).min(frame.origin.x + frame.size.width - center);
+    let screen_top_y = primary_h - (frame.origin.y + frame.size.height);
+    let screen_bottom_y = primary_h - frame.origin.y;
+    let default_center = if capsule { frame.origin.x + frame.size.width / 2.0 } else { notch_center };
+    let (raw_cx, raw_top_y) = match custom {
+        Some(pos) => (pos.x, pos.y),
+        None => (default_center, screen_top_y),
+    };
+    let docked = (raw_top_y - screen_top_y).abs() <= 4.0;
+    // 只有贴着顶边且对准硬件刘海中心时，才把硬件刘海留空；拖到别处时正常显示文字
+    let notch_width = if !capsule && docked && raw_notch_width > 0.0 && (raw_cx - notch_center).abs() <= 24.0 {
+        raw_notch_width
+    } else {
+        0.0
+    };
+    let available = frame.size.width;
     let (collapsed_width, expanded_width, top_band, collapsed_height) = if capsule {
         (CAPSULE.0.min(available), PANEL.0.min(available), 0.0, CAPSULE.1)
     } else {
         let collapsed_width = (notch_width + 120.0).max(CAPSULE.0).min(available);
-        let chin = app.state::<Chin>().0.lock().unwrap().clamp(0.0, MAX_CHIN);
-        (collapsed_width, PANEL.0.max(collapsed_width + 32.0).min(available), height, height + 8.0 + chin)
+        let extra_pad = if docked { 0.0 } else { 8.0 };
+        (collapsed_width, PANEL.0.max(collapsed_width + 32.0).min(available), height, height + 8.0 + extra_pad)
     };
-    // 两种形态都贴着屏幕顶边（盖在菜单栏上，窗口层级是状态栏级）：刘海形态对准刘海；
-    // 胶囊形态在屏幕水平居中，页面里的药丸离顶边留 4 点空隙，看起来是浮在顶上的
-    let center = if capsule { frame.origin.x + frame.size.width / 2.0 } else { center };
-    let top = frame.origin.y + frame.size.height;
     let mut target = frame;
     target.size.width = if expanded { expanded_width } else { collapsed_width };
-    target.size.height = if expanded { panel_height + top_band } else { collapsed_height };
-    target.origin.x = center - target.size.width / 2.0;
-    target.origin.y = top - target.size.height;
-    // 开发时把摆放结果打到终端，方便排查“位置不对”
+    target.size.height = if expanded { panel_height + top_band + if !capsule && !docked { 8.0 } else { 0.0 } } else { collapsed_height };
+    let half_w = target.size.width / 2.0;
+    let cx = raw_cx.clamp(frame.origin.x + half_w, (frame.origin.x + frame.size.width - half_w).max(frame.origin.x + half_w));
+    let top_y = raw_top_y.clamp(screen_top_y, (screen_bottom_y - target.size.height).max(screen_top_y));
+    let appkit_top = primary_h - top_y;
+    target.origin.x = cx - half_w;
+    target.origin.y = appkit_top - target.size.height;
+    {
+        let placement = app.state::<IslandPlacement>();
+        let mut p = placement.0.lock().unwrap();
+        p.anchor = (cx, top_y);
+        p.expanded = expanded;
+        p.panel_height = panel_height;
+    }
     #[cfg(debug_assertions)]
     eprintln!(
-        "[island] place capsule={capsule} expanded={expanded} screen=({:.0},{:.0} {:.0}x{:.0}) window=({:.0},{:.0} {:.0}x{:.0})",
-        frame.origin.x, frame.origin.y, frame.size.width, frame.size.height,
+        "[island] place capsule={capsule} expanded={expanded} docked={docked} anchor=({cx:.0},{top_y:.0}) window=({:.0},{:.0} {:.0}x{:.0})",
         target.origin.x, target.origin.y, target.size.width, target.size.height
     );
     *app.state::<DragOffset>().0.lock().unwrap() =
-        viewport_offset((expanded_width, PANEL_MAX_HEIGHT + top_band), (target.size.width, target.size.height));
+        viewport_offset((expanded_width, PANEL_MAX_HEIGHT + top_band + 8.0), (target.size.width, target.size.height));
     island.with_webview(move |webview| {
         // Tauri keeps both objects alive on the main thread for this callback.
         let view = unsafe { &*webview.inner().cast::<NSView>() };
@@ -257,7 +372,7 @@ fn place_at_screen_top(main: &WebviewWindow, island: &WebviewWindow, expanded: b
         let current = view.frame();
         let mut viewport = current;
         viewport.size.width = expanded_width;
-        viewport.size.height = PANEL_MAX_HEIGHT + top_band;
+        viewport.size.height = PANEL_MAX_HEIGHT + top_band + 8.0;
         viewport.origin.x = (target.size.width - viewport.size.width) / 2.0;
         viewport.origin.y = target.size.height - viewport.size.height;
         if current.size != viewport.size {
@@ -273,7 +388,7 @@ fn place_at_screen_top(main: &WebviewWindow, island: &WebviewWindow, expanded: b
         }
     })
     .ok()?;
-    Some((!capsule).then_some(Notch { width: notch_width, height, collapsed_width, expanded_width }))
+    Some((!capsule).then_some(Notch { width: notch_width, height, collapsed_width, expanded_width, docked }))
 }
 
 fn place(main: &WebviewWindow, island: &WebviewWindow, expanded: bool, panel_height: f64) -> tauri::Result<()> {
@@ -282,26 +397,135 @@ fn place(main: &WebviewWindow, island: &WebviewWindow, expanded: bool, panel_hei
         return island.emit("island-notch", notch);
     }
 
-    island.emit("island-notch", Option::<Notch>::None)?;
-    let Some(monitor) = main.current_monitor()?.or(main.primary_monitor()?) else {
+    let app = island.app_handle();
+    let capsule = capsule_shape(app);
+    let custom = custom_position(app);
+    let monitor = if let Some(pos) = custom {
+        island
+            .available_monitors()
+            .ok()
+            .and_then(|monitors| {
+                monitors.into_iter().find(|m| {
+                    let s = m.scale_factor();
+                    let a = m.work_area();
+                    let (ax, ay, aw, ah) = (a.position.x as f64 / s, a.position.y as f64 / s, a.size.width as f64 / s, a.size.height as f64 / s);
+                    pos.x >= ax && pos.x <= ax + aw && pos.y >= ay && pos.y <= ay + ah
+                })
+            })
+            .or_else(|| main.current_monitor().ok().flatten())
+            .or_else(|| main.primary_monitor().ok().flatten())
+    } else {
+        main.current_monitor()?.or(main.primary_monitor()?)
+    };
+    let Some(monitor) = monitor else {
         return Ok(());
     };
     let scale = monitor.scale_factor();
     let area = monitor.work_area();
-    let (width, height) = if expanded { (PANEL.0, panel_height) } else { CAPSULE };
-    let width = ((width * scale).round() as u32).min(area.size.width);
-    let height = ((height * scale).round() as u32).min(area.size.height);
-    island.set_position(PhysicalPosition::new(
-        area.position.x + ((area.size.width - width) / 2) as i32,
-        area.position.y,
-    ))?;
-    island.set_size(PhysicalSize::new(width, height))
+    let (ax, ay, aw, ah) = (
+        area.position.x as f64 / scale,
+        area.position.y as f64 / scale,
+        area.size.width as f64 / scale,
+        area.size.height as f64 / scale,
+    );
+    let (raw_cx, raw_top_y) = match custom {
+        Some(pos) => (pos.x, pos.y),
+        None => (ax + aw / 2.0, ay),
+    };
+    let docked = (raw_top_y - ay).abs() <= 4.0;
+    let hit_rect = compute_non_mac_hit_rect(capsule, expanded, panel_height, docked);
+    let active_w = hit_rect[2];
+    let active_h = hit_rect[1] + hit_rect[3];
+    let half_w = active_w / 2.0;
+    let cx = raw_cx.clamp(ax + half_w, (ax + aw - half_w).max(ax + half_w));
+    let top_y = raw_top_y.clamp(ay, (ay + ah - active_h).max(ay));
+    let docked = (top_y - ay).abs() <= 4.0;
+    let hit_rect = compute_non_mac_hit_rect(capsule, expanded, panel_height, docked);
+
+    let win_w = ((WIN_FIXED_WIDTH * scale).round() as u32).min(area.size.width);
+    let win_h = ((WIN_FIXED_HEIGHT * scale).round() as u32).min(area.size.height);
+    let win_x = ((cx - WIN_FIXED_WIDTH / 2.0) * scale).round() as i32;
+    let win_y = (top_y * scale).round() as i32;
+
+    let (need_size, need_pos) = {
+        let placement = app.state::<IslandPlacement>();
+        let mut p = placement.0.lock().unwrap();
+        p.anchor = (cx, top_y);
+        p.expanded = expanded;
+        p.panel_height = panel_height;
+        p.hit_rect = hit_rect;
+        let need_size = p.last_win_size != Some((win_w, win_h));
+        let need_pos = p.last_win_pos != Some((win_x, win_y));
+        p.last_win_size = Some((win_w, win_h));
+        p.last_win_pos = Some((win_x, win_y));
+        (need_size, need_pos)
+    };
+    if need_size {
+        island.set_size(PhysicalSize::new(win_w, win_h))?;
+    }
+    if need_pos {
+        island.set_position(PhysicalPosition::new(win_x, win_y))?;
+    }
+    let notch = (!capsule).then_some(Notch {
+        width: 0.0,
+        height: NON_MAC_NOTCH_HEIGHT,
+        collapsed_width: CAPSULE.0,
+        expanded_width: PANEL.0,
+        docked,
+    });
+    island.emit("island-notch", notch)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn cursor_in_hit_rect(app: &AppHandle, island: &WebviewWindow, rect: [f64; 4], margin: f64) -> Option<bool> {
+    if !island.is_visible().unwrap_or(false) {
+        return Some(false);
+    }
+    let cursor = app.cursor_position().ok()?;
+    let origin = island.outer_position().ok()?;
+    let scale = island.scale_factor().ok()?.max(0.5);
+    let x = (cursor.x - origin.x as f64) / scale;
+    let y = (cursor.y - origin.y as f64) / scale;
+    Some(point_in_rect((x, y), (rect[0], rect[1]), (rect[2], rect[3]), margin))
+}
+
+/// 非 macOS 上窗口固定为展开最大尺寸，透明区域让鼠标穿透到底层窗口，避免展开/收起时 resize WebView2 造成卡顿。
+#[cfg(not(target_os = "macos"))]
+fn start_hit_testing(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut ignoring: Option<bool> = None;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            let Some(island) = app.get_webview_window("island") else {
+                ignoring = None;
+                continue;
+            };
+            if !island.is_visible().unwrap_or(false) {
+                ignoring = None;
+                continue;
+            }
+            let (dragging, file_dragging, rect) = {
+                let placement = app.state::<IslandPlacement>();
+                let p = placement.0.lock().unwrap();
+                (p.drag_origin.is_some(), p.file_dragging, p.hit_rect)
+            };
+            let inside = if dragging || file_dragging {
+                true
+            } else {
+                cursor_in_hit_rect(&app, &island, rect, 4.0).unwrap_or(false)
+            };
+            if ignoring != Some(!inside) && island.set_ignore_cursor_events(!inside).is_ok() {
+                ignoring = Some(!inside);
+            }
+        }
+    });
 }
 
 pub fn create(app: &AppHandle, main: &WebviewWindow, url: tauri::Url) -> tauri::Result<()> {
+    let initial_size = if cfg!(target_os = "macos") { CAPSULE } else { (WIN_FIXED_WIDTH, WIN_FIXED_HEIGHT) };
     let island = tauri::WebviewWindowBuilder::new(app, "island", tauri::WebviewUrl::External(url))
         .title("工作台灵动岛")
-        .inner_size(CAPSULE.0, CAPSULE.1)
+        .inner_size(initial_size.0, initial_size.1)
         .decorations(false)
         .resizable(false)
         .transparent(true)
@@ -313,6 +537,11 @@ pub fn create(app: &AppHandle, main: &WebviewWindow, url: tauri::Url) -> tauri::
         .focusable(false)
         .accept_first_mouse(true)
         .build()?;
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = island.set_ignore_cursor_events(true);
+        start_hit_testing(app.clone());
+    }
     if !main.is_fullscreen()? {
         place(main, &island, false, PANEL_MIN_HEIGHT)?;
         island.show()?;
@@ -374,17 +603,24 @@ fn css_position(app: &AppHandle, island: &WebviewWindow, position: &PhysicalPosi
 
 fn forward_drag(app: &AppHandle, island: &WebviewWindow, drag: &DragDropEvent) {
     let payload = match drag {
-        DragDropEvent::Enter { paths, position } => serde_json::json!({
-            "phase": "enter", "paths": dragged_paths(paths), "position": css_position(app, island, position),
-        }),
+        DragDropEvent::Enter { paths, position } => {
+            app.state::<IslandPlacement>().0.lock().unwrap().file_dragging = true;
+            serde_json::json!({
+                "phase": "enter", "paths": dragged_paths(paths), "position": css_position(app, island, position),
+            })
+        }
         DragDropEvent::Over { position } => serde_json::json!({
             "phase": "over", "position": css_position(app, island, position),
         }),
         DragDropEvent::Drop { paths, position } => {
+            app.state::<IslandPlacement>().0.lock().unwrap().file_dragging = false;
             grant_drop(app, paths);
             serde_json::json!({ "phase": "drop", "paths": dragged_paths(paths), "position": css_position(app, island, position) })
         }
-        DragDropEvent::Leave => serde_json::json!({ "phase": "leave" }),
+        DragDropEvent::Leave => {
+            app.state::<IslandPlacement>().0.lock().unwrap().file_dragging = false;
+            serde_json::json!({ "phase": "leave" })
+        }
         _ => return,
     };
     // 开发时把拖放事件打到终端，方便排查“拖进去没反应”
@@ -403,6 +639,7 @@ fn update_visibility(app: &AppHandle) -> tauri::Result<()> {
     if main.is_fullscreen()? || !enabled {
         island.hide()?;
         island.set_focusable(false)?;
+        app.state::<IslandPlacement>().0.lock().unwrap().last_focusable = Some(false);
         island.emit("island-collapse", ())?;
     } else if !island.is_visible()? {
         place(&main, &island, false, PANEL_MIN_HEIGHT)?;
@@ -430,12 +667,14 @@ pub fn island_publish(window: WebviewWindow, mut state: IslandState) -> Result<(
         activity.actions.truncate(MAX_ACTIONS);
     }
     let app = window.app_handle();
-    let shape_changed = {
+    state.position = state.position.filter(|pos| pos.is_valid());
+    let (shape_changed, position_changed) = {
         let island_state = app.state::<Island>();
         let mut current = island_state.0.lock().unwrap();
-        let changed = (current.shape == "capsule") != (state.shape == "capsule");
+        let shape_changed = (current.shape == "capsule") != (state.shape == "capsule");
+        let position_changed = current.position != state.position;
         *current = state.clone();
-        changed
+        (shape_changed, position_changed)
     };
     if let Some(island) = app.get_webview_window("island") {
         island.emit("island-activity", state).map_err(|e| e.to_string())?;
@@ -443,6 +682,13 @@ pub fn island_publish(window: WebviewWindow, mut state: IslandState) -> Result<(
         if shape_changed && island.is_visible().unwrap_or(false) {
             island.emit("island-collapse", ()).map_err(|e| e.to_string())?;
             place(&window, &island, false, PANEL_MIN_HEIGHT).map_err(|e| e.to_string())?;
+        } else if position_changed && island.is_visible().unwrap_or(false) {
+            let (expanded, panel_height) = {
+                let placement = app.state::<IslandPlacement>();
+                let p = placement.0.lock().unwrap();
+                (p.expanded, p.panel_height)
+            };
+            place(&window, &island, expanded, panel_height).map_err(|e| e.to_string())?;
         }
     }
     update_visibility(app).map_err(|e| e.to_string())
@@ -470,18 +716,88 @@ pub fn island_expand(window: WebviewWindow, expanded: bool, height: Option<f64>,
         return Err("窗口不匹配".into());
     }
     let main = window.app_handle().get_webview_window("main").ok_or("主窗口已关闭")?;
-    // 收起时 height 表示刘海下面的“下巴”高度（放一行歌词），没传就是没有
-    if !expanded {
-        *window.app_handle().state::<Chin>().0.lock().unwrap() = height.unwrap_or(0.0).clamp(0.0, MAX_CHIN);
-    }
     place(&main, &window, expanded, clamp_panel_height(height)).map_err(|e| e.to_string())?;
     // focus 为 false 是“自动弹出”：展开但不抢走当前窗口的焦点
     let focus = expanded && focus.unwrap_or(true);
-    window.set_focusable(focus).map_err(|e| e.to_string())?;
+    let need_focusable = {
+        let placement = window.app_handle().state::<IslandPlacement>();
+        let mut p = placement.0.lock().unwrap();
+        let changed = p.last_focusable != Some(focus);
+        p.last_focusable = Some(focus);
+        changed
+    };
+    if need_focusable {
+        window.set_focusable(focus).map_err(|e| e.to_string())?;
+    }
     if focus {
         window.set_focus().map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn island_drag_start(window: WebviewWindow) -> Result<(), String> {
+    if window.label() != "island" {
+        return Err("窗口不匹配".into());
+    }
+    let placement = window.app_handle().state::<IslandPlacement>();
+    let mut p = placement.0.lock().unwrap();
+    p.drag_origin = Some(p.anchor);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn island_drag_move(window: WebviewWindow, dx: f64, dy: f64) -> Result<(), String> {
+    if window.label() != "island" {
+        return Err("窗口不匹配".into());
+    }
+    if !dx.is_finite() || !dy.is_finite() {
+        return Err("偏移无效".into());
+    }
+    let app = window.app_handle();
+    let (origin, expanded, panel_height) = {
+        let placement = app.state::<IslandPlacement>();
+        let p = placement.0.lock().unwrap();
+        let Some(origin) = p.drag_origin else { return Ok(()) };
+        (origin, p.expanded, p.panel_height)
+    };
+    let next = IslandPosition { x: origin.0 + dx, y: origin.1 + dy };
+    if !next.is_valid() {
+        return Err("位置无效".into());
+    }
+    app.state::<Island>().0.lock().unwrap().position = Some(next);
+    let main = app.get_webview_window("main").ok_or("主窗口已关闭")?;
+    place(&main, &window, expanded, panel_height).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn island_drag_end(window: WebviewWindow, dx: f64, dy: f64) -> Result<IslandPosition, String> {
+    if window.label() != "island" {
+        return Err("窗口不匹配".into());
+    }
+    let app = window.app_handle();
+    let (origin, expanded, panel_height) = {
+        let placement = app.state::<IslandPlacement>();
+        let mut p = placement.0.lock().unwrap();
+        let origin = p.drag_origin.take().unwrap_or(p.anchor);
+        (origin, p.expanded, p.panel_height)
+    };
+    if dx.is_finite() && dy.is_finite() {
+        let next = IslandPosition { x: origin.0 + dx, y: origin.1 + dy };
+        if next.is_valid() {
+            app.state::<Island>().0.lock().unwrap().position = Some(next);
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = place(&main, &window, expanded, panel_height);
+            }
+        }
+    }
+    let final_anchor = app.state::<IslandPlacement>().0.lock().unwrap().anchor;
+    let saved = IslandPosition { x: final_anchor.0.round(), y: final_anchor.1.round() };
+    app.state::<Island>().0.lock().unwrap().position = Some(saved);
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.emit("island-position", saved);
+    }
+    Ok(saved)
 }
 
 #[derive(serde::Serialize)]
@@ -735,6 +1051,13 @@ pub fn island_pointer_inside(window: WebviewWindow) -> Result<bool, String> {
     if let Some(inside) = pointer_inside_macos(&window) {
         return Ok(inside);
     }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let rect = window.app_handle().state::<IslandPlacement>().0.lock().unwrap().hit_rect;
+        if let Some(inside) = cursor_in_hit_rect(window.app_handle(), &window, rect, 4.0) {
+            return Ok(inside);
+        }
+    }
     let cursor = window.cursor_position().map_err(|e| e.to_string())?;
     let origin = window.outer_position().map_err(|e| e.to_string())?;
     let size = window.outer_size().map_err(|e| e.to_string())?;
@@ -808,9 +1131,9 @@ mod tests {
                 {"id":"job","kind":"image","priority":80,"title":"图片生成","subtitle":"正在生成","detail":"",
                  "status":"running","endsAt":1794924000000,"left":0,"total":1500000,
                  "actions":[{"id":"cancel","label":"取消","icon":"cancel","primary":true}]},
-                {"id":"music","kind":"music","title":"晴天","subtitle":"周杰伦","status":"paused","progress":0.3,
-                 "cover":"","extra":{"playing":false,"time":60,"duration":200},
-                 "actions":[{"id":"open-library","label":"打开音乐曲库","icon":"open","reveal":true}]},
+                {"id":"transcribe","kind":"transcribe","title":"提取字幕","subtitle":"正在识别","status":"running","progress":0.3,
+                 "cover":"","extra":{"url":"/media-parser"},
+                 "actions":[{"id":"open","label":"打开解析页","icon":"open","reveal":true}]},
                 {"id":"download","kind":"download","status":"done","progress":null,"extra":null}
             ]}"#,
         )
@@ -890,7 +1213,7 @@ mod tests {
     #[test]
     fn global_actions_include_safe_page_jumps() {
         for ok in [
-            "open", "music-open", "quit", "go:overview", "go:image-studio", "go:media-jobs", "refresh-tasks",
+            "open", "quit", "go:overview", "go:image-studio", "go:media-jobs", "refresh-tasks",
             "track-transcribe:123e4567-e89b-12d3-a456-426614174000",
         ] {
             assert!(is_global_action(ok), "{ok}");
@@ -905,7 +1228,7 @@ mod tests {
 
     #[test]
     fn only_open_style_actions_bring_the_main_window_forward() {
-        assert!(reveals_main("open") && reveals_main("music-open") && reveals_main("go:notes"));
+        assert!(reveals_main("open") && reveals_main("go:notes"));
         assert!(!reveals_main("refresh-tasks") && !reveals_main("quit"));
         assert!(!reveals_main("track-transcribe:123e4567-e89b-12d3-a456-426614174000"));
     }
@@ -942,5 +1265,27 @@ mod tests {
         assert_eq!(clamp_panel_height(Some(10.0)), PANEL_MIN_HEIGHT);
         assert_eq!(clamp_panel_height(Some(9999.0)), PANEL_MAX_HEIGHT);
         assert_eq!(clamp_panel_height(Some(300.0)), 300.0);
+    }
+
+    #[test]
+    fn custom_position_and_reset_action_work() {
+        let state: IslandState = serde_json::from_str(r#"{"position":{"x":420,"y":120}}"#).unwrap();
+        assert_eq!(state.position, Some(IslandPosition { x: 420.0, y: 120.0 }));
+        assert!(IslandPosition { x: 420.0, y: 120.0 }.is_valid());
+        assert!(!IslandPosition { x: f64::NAN, y: 0.0 }.is_valid());
+        assert!(is_global_action("reset-position"));
+        assert!(!reveals_main("reset-position"));
+    }
+
+    #[test]
+    fn non_mac_hit_rect_matches_shape_and_dock_state() {
+        let cap_collapsed = compute_non_mac_hit_rect(true, false, PANEL_MIN_HEIGHT, true);
+        assert_eq!(cap_collapsed, [(WIN_FIXED_WIDTH - 208.0) / 2.0, 4.0, 208.0, 40.0]);
+        let notch_docked = compute_non_mac_hit_rect(false, false, PANEL_MIN_HEIGHT, true);
+        assert_eq!(notch_docked, [(WIN_FIXED_WIDTH - CAPSULE.0) / 2.0, 0.0, CAPSULE.0, NON_MAC_NOTCH_HEIGHT + 8.0]);
+        let notch_floating = compute_non_mac_hit_rect(false, false, PANEL_MIN_HEIGHT, false);
+        assert_eq!(notch_floating[1], 4.0);
+        let notch_expanded = compute_non_mac_hit_rect(false, true, 220.0, true);
+        assert_eq!(notch_expanded, [0.0, 0.0, PANEL.0, 220.0 + NON_MAC_NOTCH_HEIGHT]);
     }
 }

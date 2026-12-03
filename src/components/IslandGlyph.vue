@@ -47,10 +47,6 @@ const calendarDay = computed(() => ({ fontSize: props.size * 0.54 + 'px', margin
       <path d="M11.2 6.3C9.6 5 7.2 4.4 4.4 4.7 3.6 4.8 3 5.5 3 6.3v10.9c0 .9.8 1.6 1.7 1.5 2.7-.3 4.8.2 6.5 1.5z" />
       <path d="M12.8 6.3c1.6-1.3 4-1.9 6.8-1.6.8.1 1.4.8 1.4 1.6v10.9c0 .9-.8 1.6-1.7 1.5-2.7-.3-4.8.2-6.5 1.5z" opacity=".78" />
     </template>
-    <!-- 音乐：连音符 -->
-    <template v-else-if="name === 'music'">
-      <path d="M9 5.2c0-.6.5-1.1 1.1-1l8.4 1.5c.6.1 1 .6 1 1.2V16a3.1 3.1 0 1 1-1.9-2.8V8.2L10.9 7v10.2a3.1 3.1 0 1 1-1.9-2.8z" />
-    </template>
     <!-- 自媒体解析：带播放键的屏幕 -->
     <template v-else-if="name === 'parse'">
       <rect x="2.8" y="5" width="18.4" height="14" rx="3.6" />

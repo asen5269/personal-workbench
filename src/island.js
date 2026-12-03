@@ -1,4 +1,5 @@
 import { createApp } from 'vue'
+import './desktop-context-menu.js'
 import './css/style.css'
 import './css/design-tokens.css'
 import './css/theme.css'

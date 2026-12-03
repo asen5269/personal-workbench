@@ -1,6 +1,6 @@
 <script setup>
 // 反推提示词：选一张图片（拖进来、粘贴或点选），交给支持识图的对话模型，反推出能复刻它（或只复刻风格）的图片生成提示词。
-// 用“设置 → API 配置”里的接口地址和 Key；模型默认也用那边的，可以在页面上单独填一个识图模型。
+// 用“设置 → 模型配置”里的接口地址和 Key；模型默认也用那边的，可以在页面上单独填一个识图模型。
 // 图片先在浏览器里缩到最长边 1568 像素、转成 JPEG 再发，省流量也省 token；最近 30 条结果连同小缩略图存在本机浏览器里。
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
@@ -8,8 +8,10 @@ import { ElMessage, ElMessageBox, ElTooltip } from 'element-plus'
 import { IconPhotoScan, IconPhotoPlus, IconX, IconCopy, IconSparkles, IconPlayerStop, IconInfoCircle, IconTrash, IconRefresh, IconSettings } from '@tabler/icons-vue'
 import StudioSegmented from '../components/studio/StudioSegmented.vue'
 import { readAiConfig, aiConfigured } from '../state/ai-config.js'
+import { modelConfigRevision } from '../state/model-config.js'
 import { openSettings } from '../state/ui.js'
 import { formatTime } from '../state/studio-config.js'
+import { pendingImageDrop, consumePendingImageDrop } from '../state/pending-image-drop.js'
 
 const FORM_KEY = 'workbench-image-reverse', HISTORY_KEY = 'workbench-image-reverse-history', IMAGE_FORM_KEY = 'workbench-image-studio'
 const MAX_HISTORY = 30, MAX_INPUT_BYTES = 30 * 1024 * 1024, MAX_EDGE = 1568, THUMB_EDGE = 160, MAX_EXTRA = 500
@@ -22,8 +24,8 @@ const languageOptions = [{ value: 'zh', label: '中文' }, { value: 'en', label:
 const formatTip = '通用：自然语言一段话，适合 gpt-image、即梦、豆包、Flux 等能看懂长句的模型。\nMidjourney：英文短语，末尾自动带上和原图接近的 --ar 比例。\n标签：英文逗号标签，Stable Diffusion 一类模型常用。'
 const focusTip = '完整复刻：主体、场景和风格都写，尽量画出和原图接近的画面。\n只要风格：只提取画风、色调、光线、质感和构图手法，不写具体内容，方便套到别的主体上。'
 const languageTip = '只对“通用”格式生效；Midjourney 和标签格式固定用英文。'
-const modelTip = '接口地址和 Key 用“设置 → API 配置”里的，模型默认也用那边的。那边的模型不支持识图时，在这里另填一个（如 gpt-4o、gpt-4.1、qwen-vl、glm-4v）。'
-const configTip = '还没有配置对话模型。反推用“设置 → API 配置”里的接口地址和 Key，模型要支持识图，点这里去填写。'
+const modelTip = '接口地址和 Key 用“设置 → 模型配置”里的，模型默认也用那边的。那边的模型不支持识图时，在这里另填一个（如 gpt-4o、gpt-4.1、qwen-vl、glm-4v）。'
+const configTip = '还没有配置对话模型。反推用“设置 → 模型配置”里的接口地址和 Key，模型要支持识图，点这里去填写。'
 const historyTip = `最多保留最近 ${MAX_HISTORY} 条，只存在这台设备的浏览器里；原图不保存。`
 const label = (options, value) => options.find(o => o.value === value)?.label || value
 
@@ -104,7 +106,7 @@ let abort = null
 async function run() {
   if (!image.value || running.value) return
   chat.value = readAiConfig()
-  if (!configured.value) { ElMessage.warning('反推要用支持识图的对话模型，请先在“设置 → API 配置”里填写接口地址、API Key 和模型名称'); openSettings('api'); return }
+  if (!configured.value) { ElMessage.warning('反推要用支持识图的对话模型，请先在“设置 → 模型配置”里填写接口地址、API Key 和模型名称'); openSettings('models', 'chat'); return }
   if (form.extra.length > MAX_EXTRA) { ElMessage.warning(`补充要求最多 ${MAX_EXTRA} 字`); return }
   running.value = true
   abort = new AbortController()
@@ -154,8 +156,21 @@ async function clearHistory() {
   history.value = []; persist()
 }
 
+async function applyDroppedImage() {
+  if (pendingImageDrop.value?.target !== 'reverse') return
+  try {
+    const files = await consumePendingImageDrop('reverse')
+    if (files.length) {
+      await useFile(files[0])
+      ElMessage.success('已自动填入图片，点击即可反推提示词')
+    }
+  } catch (e) { ElMessage.error(e.message) }
+}
+
 const refreshConfig = () => { chat.value = readAiConfig() }
-onMounted(() => { window.addEventListener('paste', onPaste); window.addEventListener('focus', refreshConfig) })
+watch(modelConfigRevision, refreshConfig)
+watch(pendingImageDrop, applyDroppedImage)
+onMounted(() => { window.addEventListener('paste', onPaste); window.addEventListener('focus', refreshConfig); applyDroppedImage() })
 onBeforeUnmount(() => { window.removeEventListener('paste', onPaste); window.removeEventListener('focus', refreshConfig); abort?.abort() })
 </script>
 
@@ -225,16 +240,16 @@ onBeforeUnmount(() => { window.removeEventListener('paste', onPaste); window.rem
               <button type="button" class="studio-info" aria-label="识图模型说明"><IconInfoCircle :size="16" aria-hidden="true" /></button>
             </el-tooltip>
           </h2>
-            <!-- 还没配置对话接口时显示提醒色的胶囊，点一下去“设置 → API 配置” -->
+            <!-- 还没配置对话接口时显示提醒色的胶囊，点一下去“设置 → 模型配置” -->
             <el-tooltip v-if="!configured" :content="configTip" placement="top" popper-class="studio-tip" :show-after="150">
-              <button type="button" class="studio-pill is-small is-warn" aria-label="还没有配置对话模型，点这里去设置" @click="openSettings('api')">
+              <button type="button" class="studio-pill is-small is-warn" aria-label="还没有配置对话模型，点这里去设置" @click="openSettings('models', 'chat')">
                 <IconSettings :size="14" aria-hidden="true" /><span>配置接口</span>
               </button>
             </el-tooltip>
           </div>
           <div class="studio-list">
             <div class="studio-row"><span class="studio-row-label">模型</span>
-              <el-input v-model="form.model" class="studio-row-input is-bare" :placeholder="chat.model ? `默认 ${chat.model}` : '默认用 API 配置里的模型'" aria-label="识图模型" maxlength="100" /></div>
+              <el-input v-model="form.model" class="studio-row-input is-bare" :placeholder="chat.model ? `默认 ${chat.model}` : '默认用语言模型'" aria-label="识图模型" maxlength="100" /></div>
           </div>
         </section>
 

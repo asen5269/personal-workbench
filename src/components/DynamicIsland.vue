@@ -2,8 +2,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   IconAlertTriangle, IconArrowLeft, IconArrowUpRight, IconBell, IconCheck, IconChevronUp, IconCopy, IconDots, IconDownload, IconFolder,
-  IconBrandQq, IconBrandWechat, IconLayoutDashboard, IconMicrophone, IconMusic, IconPhoto, IconPlayerPause, IconPlayerPlay, IconPlayerSkipBack,
-  IconPencil, IconPlayerSkipForward, IconPower, IconSend, IconTrash, IconVideo, IconWand, IconX,
+  IconBrandQq, IconBrandWechat, IconLayoutDashboard, IconMicrophone, IconPhoto, IconPhotoScan, IconSparkles,
+  IconPencil, IconPower, IconSend, IconTrash, IconVideo, IconWand, IconX,
 } from '@tabler/icons-vue'
 import IslandRing from './IslandRing.vue'
 import IslandDock from './IslandDock.vue'
@@ -19,12 +19,12 @@ const bridge = window.__TAURI__
 // 开发时把关键事件打到终端（发布版里 import.meta.env.DEV 为 false，不会调用）
 const dbg = message => { if (import.meta.env.DEV) bridge?.core?.invoke('island_debug', { message }).catch(() => {}) }
 
-const BODY = 112, DOCK_BODY = 76, MORE_BODY = 102, HEADER = 28, GAP = 8, CHIPS = 36, LYRIC = 30, CHIN = 22
-const MORPH_OPEN = 520, MORPH_CLOSE = 400
+const BODY = 112, DOCK_BODY = 76, MORE_BODY = 102, HEADER = 28, GAP = 8, CHIPS = 36
+const MORPH_OPEN = 460, MORPH_CLOSE = 320
 const REDUCED = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent)
 
 const KINDS = {
-  music: { icon: IconMusic, tone: '#ff5d8f' },
   download: { icon: IconDownload, tone: '#4ea1ff' },
   transcribe: { icon: IconMicrophone, tone: '#a98bff' },
   rewrite: { icon: IconWand, tone: '#5fd4e8' },
@@ -36,16 +36,16 @@ const KINDS = {
   qq: { icon: IconBrandQq, tone: '#1ebafc' },
 }
 const CHAT_KINDS = ['wechat', 'qq']
-const ACTION_ICONS = { pause: IconPlayerPause, play: IconPlayerPlay, previous: IconPlayerSkipBack, next: IconPlayerSkipForward, open: IconArrowUpRight, copy: IconCopy, cancel: IconX }
 const kindIcon = activity => (KINDS[activity?.kind] || { icon: IconLayoutDashboard }).icon
 const toneOf = activity => !activity ? 'var(--island-accent)'
   : activity.status === 'failed' ? '#ff7a70'
   : (KINDS[activity.kind] || {}).tone || 'var(--island-accent)'
 
 const SKINS = ['black', 'cream', 'glass-light', 'glass-dark', 'cloud']
-const state = ref({ theme: '', skin: 'black', activities: [], pinned: false, peek: true, keepAlive: false, hover: true, dock: [], glance: [] })
+const state = ref({ theme: '', skin: 'black', activities: [], pinned: false, peek: true, keepAlive: false, hover: true, dock: [], glance: [], position: null })
 const notch = ref(null)
 const open = ref(false), busy = ref(false), pending = ref(false), peek = ref(false)
+const draggingWindow = ref(false)
 const moreOpen = ref(false), error = ref(''), flash = ref('')
 const rootEl = ref(null)
 // 速记：在岛上加待办或存笔记。mode = task | note
@@ -68,18 +68,12 @@ const others = computed(() => list.value.filter(item => item.id !== primary.valu
 const hiddenCount = computed(() => Math.max(0, list.value.length - (primary.value ? 1 : 0) - others.value.length))
 const hasChips = computed(() => others.value.length > 0 && !drop.value && !capture.value)
 // 空闲时只有快捷菜单，比有活动卡片时矮一截
-// 音乐卡片下面的歌词行：这首歌有同步歌词、设置里开着才留位置
-const panelLyric = computed(() => primary.value?.kind === 'music' && primary.value.extra?.panelLyrics && primary.value.extra?.hasLyrics)
-const bodyHeight = computed(() => drop.value || capture.value ? BODY : moreOpen.value ? MORE_BODY : primary.value ? BODY + (panelLyric.value ? LYRIC : 0) : DOCK_BODY)
+const bodyHeight = computed(() => drop.value || capture.value ? BODY : moreOpen.value ? MORE_BODY : primary.value ? BODY : DOCK_BODY)
 const contentHeight = computed(() => HEADER + GAP + bodyHeight.value + (hasChips.value && !drop.value && !capture.value ? GAP + CHIPS : 0))
 const windowHeight = content => notch.value ? content + 20 : content + 30
 const actions = computed(() => primary.value?.actions || [])
 const mainAction = computed(() => actions.value.find(action => action.primary))
-const sideActions = computed(() => actions.value.filter(action => !action.primary && !['open', 'seek'].includes(action.icon)))
-const openAction = computed(() => actions.value.find(action => action.icon === 'open' && !action.primary))
-const seekAction = computed(() => actions.value.find(action => action.id === 'seek'))
-const previousAction = computed(() => sideActions.value.find(action => action.icon === 'previous'))
-const nextAction = computed(() => sideActions.value.find(action => action.icon === 'next'))
+const sideActions = computed(() => actions.value.filter(action => !action.primary && action.icon !== 'open'))
 
 const fraction = activity => {
   if (!activity) return null
@@ -87,10 +81,9 @@ const fraction = activity => {
   return null
 }
 const percent = activity => Math.round((fraction(activity) || 0) * 100)
-const mmss = seconds => Number.isFinite(seconds) ? `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}` : '0:00'
 
 // ---------- 胶囊 ----------
-// wave 音乐波形 | ring 进度环 | check 完成 | alert 失败 | dot 提醒
+// ring 进度环 | check 完成 | alert 失败 | dot 提醒
 // 胶囊一次只能显示一项：有多项时每几秒轮换；有新任务开始时先“聚焦”它几秒，免得被优先级更高的活动盖住
 const cycle = ref(0), spotlightId = ref('')
 let cycleTimer, spotlightTimer
@@ -99,86 +92,26 @@ const shown = computed(() => {
   return list.value.length ? list.value[cycle.value % list.value.length] : null
 })
 const capsuleKind = activity => !activity ? 'none'
-  : activity.kind === 'music' ? 'wave'
   : activity.kind === 'notice' ? 'dot'
   : CHAT_KINDS.includes(activity.kind) ? 'badge'
   : activity.status === 'failed' ? 'alert'
   : activity.status === 'done' ? 'check' : 'ring'
-// 收起时的一行歌词：胶囊形态直接替换标题；刘海形态中间被刘海挡着，放在刘海下面多出来的“下巴”里
-const musicItem = computed(() => list.value.find(item => item.kind === 'music') || null)
-const capsuleLyric = computed(() => musicItem.value?.extra?.capsuleLyrics && musicItem.value.extra.hasLyrics ? musicItem.value.extra.lyric || '' : null)
-const capsuleLabel = computed(() => !shown.value ? '个人工作台'
-  : shown.value.kind === 'music' ? (capsuleLyric.value || shown.value.title)
-  : shown.value.subtitle || shown.value.title)
-const chinWanted = computed(() => notch.value?.width > 0 && capsuleLyric.value != null ? CHIN : 0)
-const shownChin = ref(0)
-let chinTimer
+const capsuleLabel = computed(() => !shown.value ? '磨坊工作台' : shown.value.subtitle || shown.value.title)
 const capsuleAria = computed(() => !shown.value ? '展开灵动岛' : `展开灵动岛，${shown.value.title} ${shown.value.subtitle || ''}`.trim())
-const musicPlaying = computed(() => Boolean(primary.value?.extra?.playing))
-const capsulePlaying = computed(() => Boolean(shown.value?.extra?.playing))
-
-// ---------- 进度拖动（音乐） ----------
-const seekTrack = ref(null)
-const dragFraction = ref(null)
-const musicFraction = computed(() => dragFraction.value ?? fraction(primary.value) ?? 0)
-const musicTime = computed(() => dragFraction.value != null ? dragFraction.value * (primary.value?.extra?.duration || 0) : primary.value?.extra?.time || 0)
-function seekRatio(event) {
-  const box = seekTrack.value.getBoundingClientRect()
-  return Math.max(0, Math.min(1, (event.clientX - box.left) / box.width))
-}
-function seekStart(event) {
-  if (!seekAction.value || !primary.value?.extra?.duration) return
-  seekTrack.value.setPointerCapture(event.pointerId)
-  dragFraction.value = seekRatio(event)
-}
-function seekMove(event) { if (dragFraction.value != null) dragFraction.value = seekRatio(event) }
-async function seekEnd(event) {
-  if (dragFraction.value == null) return
-  const ratio = seekRatio(event), duration = primary.value.extra.duration
-  await act(primary.value.id, seekAction.value, ratio * duration)
-  dragFraction.value = null
-}
 
 // ---------- 几何 ----------
+const isDockedNotch = computed(() => Boolean(notch.value && notch.value.docked !== false))
 const compact = computed(() => notch.value
-  ? { w: notch.value.collapsed_width, h: notch.value.height + 8 + shownChin.value, top: 0, r: '0 0 18px 18px' }
+  ? { w: notch.value.collapsed_width, h: notch.value.height + 8, top: isDockedNotch.value ? 0 : 4, r: isDockedNotch.value ? '0 0 18px 18px' : '18px' }
   : { w: 208, h: 40, top: 4, r: '20px' })
 const full = computed(() => notch.value
-  ? { w: notch.value.expanded_width, h: notch.value.height + shownContent.value + 20, top: 0, r: '0 0 34px 34px' }
+  ? { w: notch.value.expanded_width, h: notch.value.height + shownContent.value + 20, top: isDockedNotch.value ? 0 : 4, r: isDockedNotch.value ? '0 0 34px 34px' : '30px' }
   : { w: 312, h: shownContent.value + 26, top: 4, r: '30px' })
 const shapeStyle = computed(() => {
   const box = open.value ? full.value : compact.value
   return { width: box.w + 'px', height: box.h + 'px', top: box.top + 'px', borderRadius: box.r }
 })
 // ---------- 皮肤 ----------
-// 悬浮云的底色跟着专辑封面走：把封面缩到 16×16 取一个偏鲜艳的平均色；跨域图片读不了像素时用主题色
-const coverColor = ref('')
-let coverRequest = 0
-watch(() => state.value.skin === 'cloud' ? musicItem.value?.cover || '' : '', src => {
-  const request = ++coverRequest
-  if (!src) { coverColor.value = ''; return }
-  const image = new Image()
-  image.crossOrigin = 'anonymous'
-  image.onload = () => {
-    if (request !== coverRequest) return
-    try {
-      const canvas = document.createElement('canvas'); canvas.width = canvas.height = 16
-      const context = canvas.getContext('2d', { willReadFrequently: true })
-      context.drawImage(image, 0, 0, 16, 16)
-      const data = context.getImageData(0, 0, 16, 16).data
-      let r = 0, g = 0, b = 0, weight = 0
-      for (let i = 0; i < data.length; i += 4) {
-        const max = Math.max(data[i], data[i + 1], data[i + 2]), min = Math.min(data[i], data[i + 1], data[i + 2])
-        // 越鲜艳的像素权重越大，免得大片黑白灰把颜色冲淡
-        const w = 0.15 + (max - min) / 255
-        r += data[i] * w; g += data[i + 1] * w; b += data[i + 2] * w; weight += w
-      }
-      coverColor.value = weight ? `rgb(${Math.round(r / weight)}, ${Math.round(g / weight)}, ${Math.round(b / weight)})` : ''
-    } catch { coverColor.value = '' }
-  }
-  image.onerror = () => { if (request === coverRequest) coverColor.value = '' }
-  image.src = src
-}, { immediate: true })
 // 悬浮云的柔光跟着鼠标走：直接改形状元素上的变量，不触发重新渲染
 const shapeEl = ref(null)
 function moveGlow(event) {
@@ -190,14 +123,13 @@ function moveGlow(event) {
 
 const rootStyle = computed(() => ({
   '--tone': toneOf(primary.value),
-  '--cover': coverColor.value || 'var(--color-accent, #6c7cff)',
+  '--cover': 'var(--color-accent, #6c7cff)',
   '--band': (notch.value?.height || 0) + 'px',
   '--panel-width': full.value.w + 'px',
   '--panel-height': full.value.h + 'px',
   '--panel-top': (notch.value ? notch.value.height + 6 : 12) + 'px',
   '--notch-width': (notch.value?.width || 0) + 'px',
   '--cap-height': (notch.value ? notch.value.height + 8 : 40) + 'px',
-  '--chin': CHIN + 'px',
   '--body-height': bodyHeight.value + 'px',
   '--morph-open': MORPH_OPEN + 'ms',
   '--morph-close': MORPH_CLOSE + 'ms',
@@ -235,18 +167,15 @@ async function closePanel() {
   const request = ++transition
   clearTimeout(peekTimer)
   peek.value = false; hoverOpened = false; stopPointerWatch()
-  // 收起后的形状直接缩到带不带下巴的最终大小
-  clearTimeout(chinTimer); shownChin.value = chinWanted.value
   open.value = false
   moreOpen.value = false
   if (!capture.value?.busy) capture.value = null
-  dragFraction.value = null
   busy.value = true
   try {
     await sleep(REDUCED ? 0 : MORPH_CLOSE + 40)
     if (request !== transition) return
     selectedId.value = ''
-    await bridge.core.invoke('island_expand', { expanded: false, height: shownChin.value })
+    await bridge.core.invoke('island_expand', { expanded: false })
   } catch {
     error.value = '浮窗操作失败，请重试'
   } finally {
@@ -256,20 +185,52 @@ async function closePanel() {
 
 const toggle = () => open.value ? closePanel() : openPanel()
 
-// 收起时下巴出现或消失：变高时窗口先变大，变矮时等形状缩完再缩窗口（和展开时内容高度变化一样）
-watch(chinWanted, async chin => {
-  clearTimeout(chinTimer)
-  if (open.value || busy.value || chin === shownChin.value) return
-  if (chin > shownChin.value) {
-    try { await bridge.core.invoke('island_expand', { expanded: false, height: chin }) } catch {}
-    if (!open.value && !busy.value) shownChin.value = chin
-  } else {
-    shownChin.value = chin
-    chinTimer = setTimeout(() => {
-      if (!open.value && !busy.value) bridge.core.invoke('island_expand', { expanded: false, height: shownChin.value }).catch(() => {})
-    }, REDUCED ? 0 : MORPH_CLOSE)
+// ---------- 自由拖动灵动岛 ----------
+let windowDrag = null, dragRaf = 0, suppressClick = false
+function onDragDown(event) {
+  if (!bridge || event.button !== 0 || (IS_MAC && event.ctrlKey)) return
+  // 展开面板的标题栏里点到按钮时不触发拖动
+  if (open.value && event.target?.closest?.('button')) return
+  windowDrag = { id: event.pointerId, el: event.currentTarget, sx: event.screenX, sy: event.screenY, dx: 0, dy: 0, moved: false }
+}
+function flushDragMove() {
+  dragRaf = 0
+  if (!windowDrag?.moved) return
+  bridge?.core?.invoke('island_drag_move', { dx: windowDrag.dx, dy: windowDrag.dy }).catch(() => {})
+}
+function onDragMove(event) {
+  if (!windowDrag || event.pointerId !== windowDrag.id) return
+  if (event.buttons === 0) { onDragUp(); return }
+  const dx = event.screenX - windowDrag.sx, dy = event.screenY - windowDrag.sy
+  windowDrag.dx = dx; windowDrag.dy = dy
+  if (!windowDrag.moved) {
+    if (Math.hypot(dx, dy) < 4) return
+    windowDrag.moved = true
+    draggingWindow.value = true
+    hoverLeave()
+    clearTimeout(peekTimer)
+    try { windowDrag.el?.setPointerCapture?.(windowDrag.id) } catch {}
+    bridge?.core?.invoke('island_drag_start').catch(() => {})
   }
-})
+  if (!dragRaf) dragRaf = requestAnimationFrame(flushDragMove)
+}
+function onDragUp() {
+  if (!windowDrag) return
+  const drag = windowDrag
+  windowDrag = null
+  if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0 }
+  if (drag.moved) {
+    draggingWindow.value = false
+    suppressClick = true
+    setTimeout(() => { suppressClick = false }, 80)
+    try { drag.el?.releasePointerCapture?.(drag.id) } catch {}
+    bridge?.core?.invoke('island_drag_end', { dx: drag.dx, dy: drag.dy }).catch(() => {})
+  }
+}
+function onCapsuleClick() {
+  if (suppressClick) return
+  toggle()
+}
 
 // 内容高度变化（出现或消失其他活动）：变高时窗口先变大，变矮时等形状缩完再缩窗口
 watch(contentHeight, async height => {
@@ -294,7 +255,7 @@ function maybePeek(next) {
   for (const item of next) {
     const before = seen.get(item.id)
     if (item.kind === 'notice' && before === undefined) { target = item; ms = 5200; break }
-    if (item.kind !== 'music' && before && before !== item.status && ['done', 'failed'].includes(item.status)) {
+    if (before && before !== item.status && ['done', 'failed'].includes(item.status)) {
       target = item; ms = item.status === 'failed' ? 6000 : 4200; break
     }
   }
@@ -345,6 +306,7 @@ function startPointerWatch() {
   pointerWatch = setInterval(async () => {
     ticks++
     if (!peek.value || !open.value) return stopPointerWatch()
+    if (draggingWindow.value) { outsideTicks = 0; clearTimeout(peekTimer); return }
     let inside
     try { inside = await bridge.core.invoke('island_pointer_inside') } catch { watchBroken = true; stopPointerWatch(); armFallback(); return }
     if (!peek.value || !open.value) return stopPointerWatch()
@@ -361,10 +323,10 @@ const pointerLeave = () => { if (peek.value) { clearTimeout(peekTimer); peekTime
 // 鼠标停在胶囊上就立刻展开（不抢焦点）；点一下面板才转成普通展开
 function hoverEnter() {
   dbg(`pointerenter hover=${state.value.hover} open=${open.value} busy=${busy.value} drop=${!!drop.value}`)
-  if (!state.value.hover || open.value || busy.value || drop.value || hoverTimer) return
+  if (!state.value.hover || open.value || busy.value || drop.value || draggingWindow.value || hoverTimer) return
   hoverTimer = setTimeout(async () => {
     hoverTimer = 0
-    if (open.value || busy.value || drop.value) { dbg(`hover dwell skipped open=${open.value} busy=${busy.value}`); return }
+    if (open.value || busy.value || drop.value || draggingWindow.value) { dbg(`hover dwell skipped open=${open.value} busy=${busy.value}`); return }
     peek.value = true; hoverOpened = true
     dbg('hover opening')
     await openPanel({ focus: false })
@@ -378,7 +340,7 @@ const hoverLeave = () => { clearTimeout(hoverTimer); hoverTimer = 0 }
 // 所以收起时也按全局鼠标位置轮询：从“不在”变成“在”才算移入，刚收起时鼠标还停在岛上不会立刻又展开。
 let hoverPoll, hoverInside = null, hoverPolling = false
 async function pollHover() {
-  if (!ready || !state.value.hover || open.value || busy.value || drop.value || hoverPolling) { if (open.value || busy.value) hoverInside = null; return }
+  if (!ready || !state.value.hover || open.value || busy.value || drop.value || draggingWindow.value || hoverPolling) { if (open.value || busy.value || draggingWindow.value) hoverInside = null; return }
   hoverPolling = true
   let inside
   try { inside = await bridge.core.invoke('island_pointer_inside') } catch { inside = null } finally { hoverPolling = false }
@@ -404,11 +366,17 @@ const BASE_TARGETS = [
   { id: 'library', title: '资料库', hint: '存一份副本', tone: '#4ea1ff', icon: IconFolder },
   { id: 'trash', title: '回收站', hint: '可在系统里还原', tone: '#ff7a70', icon: IconTrash },
 ]
-// 只拖进一个音频或视频时，多一个“提取字幕”：先存进资料库，再转成文字稿，完成后自动存成笔记
+// 只拖进一个音频或视频时，多一个“提取字幕”；拖进图片文件时，多“反推提示词”和“去生图”
 const MEDIA_FILE = /\.(mp3|wav|m4a|aac|flac|ogg|opus|wma|mp4|mov|mkv|webm|avi|m4v|flv)$/i
+const IMAGE_FILE = /\.(png|jpe?g|webp|gif|bmp|avif)$/i
 const SUBTITLE_TARGET = { id: 'subtitle', title: '提取字幕', hint: '转成文字稿', tone: '#a98bff', icon: IconMicrophone }
+const IMAGE_TARGETS = [
+  { id: 'reverse', title: '反推提示词', hint: '看图写提示词', tone: '#a98bff', icon: IconPhotoScan },
+  { id: 'generate', title: '去生图', hint: '作为参考图', tone: '#ff9a52', icon: IconSparkles },
+]
 const dropTargets = computed(() => {
   const paths = drop.value?.paths || []
+  if (paths.length >= 1 && paths.every(p => IMAGE_FILE.test(p))) return [...IMAGE_TARGETS, ...BASE_TARGETS]
   return paths.length === 1 && MEDIA_FILE.test(paths[0]) ? [BASE_TARGETS[0], SUBTITLE_TARGET, BASE_TARGETS[1]] : BASE_TARGETS
 })
 const fileName = path => String(path).split(/[\\/]/).pop()
@@ -421,7 +389,13 @@ const dropCaption = computed(() => {
   if (!d) return ''
   if (d.phase === 'hover') return `${dropSummary.value} · 拖到下面选一个去处`
   if (d.phase === 'staged') return `已收到 ${dropSummary.value}，点上面的去处`
-  if (d.phase === 'busy') return d.hover === 'trash' ? '正在移到回收站…' : d.hover === 'subtitle' ? '正在开始提取字幕…' : '正在保存到资料库…'
+  if (d.phase === 'busy') {
+    if (d.hover === 'trash') return '正在移到回收站…'
+    if (d.hover === 'subtitle') return '正在开始提取字幕…'
+    if (d.hover === 'reverse') return '正在打开反推提示词…'
+    if (d.hover === 'generate') return '正在打开图片生成…'
+    return '正在保存到资料库…'
+  }
   return d.message
 })
 
@@ -513,6 +487,16 @@ async function runDrop(target) {
       // 让主窗口接着追踪这个任务（岛上显示进度，完成后存成笔记）
       await bridge.core.invoke('island_action', { activityId: '', actionId: 'track-transcribe:' + job.id })
       message = '已开始提取字幕，完成后会存成笔记'
+    } else if (target === 'reverse' || target === 'generate') {
+      const paths = target === 'reverse' ? d.paths.slice(0, 1) : d.paths.slice(0, 5)
+      const response = await fetch('/api/images/drop-stage', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Workbench-Drop': '1' },
+        body: JSON.stringify({ paths }),
+      })
+      const staged = await response.json().catch(() => ({}))
+      if (!response.ok || !staged.id) throw Error(staged.error || '读取图片失败')
+      await bridge.core.invoke('island_action', { activityId: '', actionId: `drop-image:${target}:${staged.id}` })
+      message = target === 'reverse' ? '已填入反推提示词' : `已带入图片生成（${staged.count} 张参考图）`
     } else {
       const data = await bridge.core.invoke('island_trash', { paths: d.paths })
       failed = !data.trashed
@@ -626,10 +610,10 @@ function spotlight(id) {
 function applyState(value) {
   const next = value?.activities || []
   if (ready) {
-    const fresh = next.find(item => !seen.has(item.id) && !['notice', 'music'].includes(item.kind))
+    const fresh = next.find(item => !seen.has(item.id) && item.kind !== 'notice')
     if (fresh) spotlight(fresh.id)
   }
-  state.value = { theme: value?.theme || '', skin: SKINS.includes(value?.skin) ? value.skin : 'black', pinned: Boolean(value?.pinned), peek: value?.peek !== false, keepAlive: Boolean(value?.keepAlive), hover: value?.hover !== false, dock: Array.isArray(value?.dock) ? value.dock : [], glance: Array.isArray(value?.glance) ? value.glance : [], activities: next }
+  state.value = { theme: value?.theme || '', skin: SKINS.includes(value?.skin) ? value.skin : 'black', pinned: Boolean(value?.pinned), peek: value?.peek !== false, keepAlive: Boolean(value?.keepAlive), hover: value?.hover !== false, dock: Array.isArray(value?.dock) ? value.dock : [], glance: Array.isArray(value?.glance) ? value.glance : [], position: value?.position || null, activities: next }
   document.documentElement.dataset.theme = state.value.theme || 'green'
   maybePeek(next)
   seen.clear()
@@ -640,12 +624,12 @@ function toggleMore() {
   moreOpen.value = !moreOpen.value
 }
 
-const onBlur = () => { if (!state.value.pinned && !peek.value) closePanel() }
+const onBlur = () => { if (!state.value.pinned && !peek.value && !draggingWindow.value) closePanel() }
 
 onMounted(async () => {
   if (!bridge) return
   cleanup.push(await bridge.event.listen('island-activity', ({ payload }) => applyState(payload)))
-  cleanup.push(await bridge.event.listen('island-notch', ({ payload }) => { notch.value = payload; if (!payload) shownChin.value = 0 }))
+  cleanup.push(await bridge.event.listen('island-notch', ({ payload }) => { notch.value = payload }))
   cleanup.push(await bridge.event.listen('island-collapse', () => {
     transition++
     clearTimeout(peekTimer)
@@ -661,18 +645,19 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
-  clearInterval(cycleTimer); clearInterval(pointerWatch); clearInterval(hoverPoll); clearInterval(emulation); clearTimeout(hoverTimer); clearTimeout(spotlightTimer); clearTimeout(chinTimer); clearTimeout(peekTimer); clearTimeout(shrinkTimer); clearTimeout(dropTimer); clearTimeout(leaveTimer); clearTimeout(hoverWatchdog)
+  if (dragRaf) cancelAnimationFrame(dragRaf)
+  clearInterval(cycleTimer); clearInterval(pointerWatch); clearInterval(hoverPoll); clearInterval(emulation); clearTimeout(hoverTimer); clearTimeout(spotlightTimer); clearTimeout(peekTimer); clearTimeout(shrinkTimer); clearTimeout(dropTimer); clearTimeout(leaveTimer); clearTimeout(hoverWatchdog)
   cleanup.forEach(unlisten => unlisten())
   window.removeEventListener('blur', onBlur)
 })
 </script>
 
 <template>
-  <div ref="rootEl" class="dynamic-island" :class="['skin-' + state.skin, { 'has-notch': notch, 'has-cutout': notch?.width > 0, 'is-open': open }]" :style="rootStyle"
+  <div ref="rootEl" class="dynamic-island" :class="['skin-' + state.skin, { 'has-notch': notch, 'has-cutout': notch?.width > 0, 'is-docked': isDockedNotch, 'is-dragging': draggingWindow, 'is-open': open }]" :style="rootStyle"
     @keydown.esc.stop="drop ? finishDrop() : capture ? closeCapture() : moreOpen ? (moreOpen = false) : closePanel()" @pointerenter="pointerEnter" @pointerleave="pointerLeave" @pointermove.passive="pointerMove" @pointerdown.capture="adopt">
     <div ref="shapeEl" class="island-shape" :class="{ 'is-open': open }" :style="shapeStyle">
-      <!-- 收起时的胶囊 -->
-      <button type="button" class="island-compact" :inert="open" @pointerenter="hoverEnter" @pointerleave="hoverLeave" :aria-expanded="open" :aria-label="capsuleAria" :aria-disabled="busy" @click="toggle">
+      <!-- 收起时的胶囊（支持按住拖动位置，轻点展开） -->
+      <button type="button" class="island-compact" :inert="open" @pointerenter="hoverEnter" @pointerleave="hoverLeave" @pointerdown="onDragDown" @pointermove="onDragMove" @pointerup="onDragUp" @pointercancel="onDragUp" :aria-expanded="open" :aria-label="capsuleAria" :aria-disabled="busy" @click="onCapsuleClick">
         <Transition name="swap">
           <span :key="(shown?.id || 'idle') + capsuleKind(shown)" class="cap-inner" :style="{ '--tone': toneOf(shown) }">
             <span class="cap-left">
@@ -682,8 +667,7 @@ onUnmounted(() => {
             <span v-if="notch?.width" class="cap-gap" aria-hidden="true" />
             <span v-else class="cap-label">{{ capsuleLabel }}</span>
             <span class="cap-right">
-              <span v-if="capsuleKind(shown) === 'wave'" class="wave" :class="{ 'is-playing': capsulePlaying }" aria-hidden="true"><i v-for="bar in 4" :key="bar" /></span>
-              <IslandRing v-else-if="capsuleKind(shown) === 'ring'" :progress="fraction(shown)" :size="16" :stroke="2.4" />
+              <IslandRing v-if="capsuleKind(shown) === 'ring'" :progress="fraction(shown)" :size="16" :stroke="2.4" />
               <IconCheck v-else-if="capsuleKind(shown) === 'check'" :size="16" aria-hidden="true" />
               <IconAlertTriangle v-else-if="capsuleKind(shown) === 'alert'" :size="16" aria-hidden="true" />
               <span v-else-if="capsuleKind(shown) === 'dot'" class="cap-dot" aria-hidden="true" />
@@ -692,18 +676,14 @@ onUnmounted(() => {
             </span>
           </span>
         </Transition>
-        <!-- 刘海下面的一行歌词 -->
-        <span v-if="notch?.width && shownChin" class="cap-chin" aria-hidden="true">
-          <Transition name="lyric"><span :key="capsuleLyric || '♪'" class="cap-chin-text">{{ capsuleLyric || '♪' }}</span></Transition>
-        </span>
       </button>
 
       <!-- 展开后的面板：固定在展开后的尺寸里，由形状裁剪出来 -->
       <section class="island-panel" :inert="!open" :aria-hidden="!open" aria-label="灵动岛面板">
-        <header class="panel-head">
+        <header class="panel-head" title="按住拖动灵动岛位置" @pointerdown="onDragDown" @pointermove="onDragMove" @pointerup="onDragUp" @pointercancel="onDragUp">
           <span class="kicker" :style="{ '--tone': capture ? '#ff6b35' : drop ? '#4ea1ff' : toneOf(moreOpen ? null : primary) }">
             <component :is="capture ? IconPencil : drop ? IconFolder : moreOpen ? IconDots : kindIcon(primary)" :size="15" aria-hidden="true" />
-            {{ capture ? '速记' : drop ? '拖入文件' : moreOpen ? '更多' : primary?.kind === 'music' ? (musicPlaying ? '正在播放' : '已暂停') : primary ? primary.title : '个人工作台' }}
+            {{ capture ? '速记' : drop ? '拖入文件' : moreOpen ? '更多' : primary ? primary.title : '磨坊工作台' }}
           </span>
           <div class="head-actions">
             <button v-if="capture" type="button" class="ghost-btn" aria-label="返回" @click="closeCapture"><IconArrowLeft :size="18" aria-hidden="true" /></button>
@@ -746,11 +726,11 @@ onUnmounted(() => {
                 <strong>{{ drop.message }}</strong>
               </div>
               <template v-else>
-                <div class="drop-grid" :style="{ gridTemplateColumns: `repeat(${dropTargets.length}, 1fr)` }">
+                <div class="drop-grid" :class="{ 'is-quad': dropTargets.length === 4 }" :style="dropTargets.length === 4 ? undefined : { gridTemplateColumns: `repeat(${dropTargets.length}, 1fr)` }">
                   <button v-for="target in dropTargets" :key="target.id" type="button" class="drop-target" :class="{ 'is-hover': drop.hover === target.id, 'is-active': drop.phase === 'busy' && drop.hover === target.id }"
                     :data-drop="target.id" :style="{ '--tone': target.tone }" :aria-disabled="!['staged', 'error'].includes(drop.phase)" @click="runDrop(target.id)">
-                    <IslandRing v-if="drop.phase === 'busy' && drop.hover === target.id" :size="26" :stroke="2.6" />
-                    <component :is="target.icon" v-else :size="26" aria-hidden="true" />
+                    <IslandRing v-if="drop.phase === 'busy' && drop.hover === target.id" :size="dropTargets.length === 4 ? 18 : 26" :stroke="2.4" />
+                    <component :is="target.icon" v-else :size="dropTargets.length === 4 ? 18 : 26" aria-hidden="true" />
                     <strong>{{ target.title }}</strong><small>{{ target.hint }}</small>
                   </button>
                 </div>
@@ -762,46 +742,14 @@ onUnmounted(() => {
               <IslandDock :items="dockItems" :disabled="pending" hint="点图标跳到对应页面" @go="item => { moreOpen = false; goTo(item) }" />
               <div class="more-row">
                 <button type="button" class="text-btn" @click="closePanel"><IconChevronUp :size="14" aria-hidden="true" />收起</button>
+                <button v-if="state.position" type="button" class="text-btn" :disabled="pending" @click="moreOpen = false; act('', 'reset-position')">回到顶部</button>
                 <button v-if="state.keepAlive" type="button" class="text-btn is-danger" :disabled="pending" @click="moreOpen = false; act('', 'quit')"><IconPower :size="14" aria-hidden="true" />退出工作台</button>
               </div>
             </div>
 
-            <div v-else :key="primary?.id || 'idle'" class="isl-card" :class="{ 'is-dock': !primary, 'is-music': primary?.kind === 'music' }" :style="{ '--tone': toneOf(primary) }">
-              <!-- 音乐 -->
-              <template v-if="primary?.kind === 'music'">
-                <div class="music-row">
-                <div class="music-cover" aria-hidden="true">
-                  <img v-if="primary.cover" :key="primary.cover" :src="primary.cover" alt="" @error="$event.target.hidden = true">
-                  <IconMusic v-else :size="30" />
-                </div>
-                <div class="music-main">
-                  <div class="music-title"><strong>{{ primary.title }}</strong><span>{{ primary.subtitle }}</span></div>
-                  <div class="seek" ref="seekTrack" :class="{ 'is-seekable': seekAction, 'is-dragging': dragFraction != null }" role="progressbar" aria-label="播放进度" :aria-valuenow="Math.round(musicFraction * 100)"
-                    @pointerdown="seekStart" @pointermove="seekMove" @pointerup="seekEnd" @pointercancel="dragFraction = null">
-                    <span class="seek-fill" :style="{ transform: `scaleX(${musicFraction})` }" />
-                    <span class="seek-knob" :style="{ left: musicFraction * 100 + '%' }" />
-                  </div>
-                  <div class="seek-times"><span>{{ mmss(musicTime) }}</span><span>{{ mmss(primary.extra?.duration) }}</span></div>
-                  <div class="transport">
-                    <button v-if="previousAction" type="button" class="round" :aria-label="previousAction.label" :disabled="pending" @click="act(primary.id, previousAction)"><IconPlayerSkipBack :size="18" aria-hidden="true" /></button>
-                    <button v-if="mainAction" :ref="el => { focusTarget = el }" type="button" class="round is-main" :aria-label="mainAction.label" :disabled="pending" @click="act(primary.id, mainAction)">
-                      <component :is="ACTION_ICONS[mainAction.icon]" :size="20" aria-hidden="true" />
-                    </button>
-                    <button v-if="nextAction" type="button" class="round" :aria-label="nextAction.label" :disabled="pending" @click="act(primary.id, nextAction)"><IconPlayerSkipForward :size="18" aria-hidden="true" /></button>
-                    <button v-if="openAction" type="button" class="round is-quiet" :aria-label="openAction.label" :disabled="pending" @click="act(primary.id, openAction)"><IconArrowUpRight :size="17" aria-hidden="true" /></button>
-                  </div>
-                </div>
-                </div>
-                <!-- 当前这句歌词（有翻译就跟在后面） -->
-                <div v-if="panelLyric" class="music-lyric" aria-live="off">
-                  <Transition name="lyric">
-                    <p :key="primary.extra.lyric || '♪'" :title="primary.extra.lyric"><strong>{{ primary.extra.lyric || '♪' }}</strong><span v-if="primary.extra.lyricTranslation">{{ primary.extra.lyricTranslation }}</span></p>
-                  </Transition>
-                </div>
-              </template>
-
+            <div v-else :key="primary?.id || 'idle'" class="isl-card" :class="{ 'is-dock': !primary }" :style="{ '--tone': toneOf(primary) }">
               <!-- 提醒 -->
-              <template v-else-if="primary?.kind === 'notice' || CHAT_KINDS.includes(primary?.kind)">
+              <template v-if="primary?.kind === 'notice' || CHAT_KINDS.includes(primary?.kind)">
                 <div class="badge" :class="{ 'has-count': CHAT_KINDS.includes(primary.kind) }"><component :is="kindIcon(primary)" :size="26" aria-hidden="true" />
                   <span v-if="CHAT_KINDS.includes(primary.kind)" class="badge-count">{{ primary.extra?.badge }}</span></div>
                 <div class="task-main">
@@ -928,7 +876,7 @@ html[data-island], html[data-island] body { background: transparent; overflow: h
   --danger-ink: #c62828; --ok-ink: #2f8a4c; --token-ink: #b4501f;
   --island-accent: color-mix(in srgb, var(--cover) 75%, #1c1c1e);
 }
-/* 真刘海屏：刘海是黑色的硬件。浅色皮肤收起时整个岛就是刘海，保持纯黑（下巴里的歌词用白字）；
+/* 真刘海屏：刘海是黑色的硬件。浅色皮肤收起时整个岛就是刘海，保持纯黑；
    展开后顶部那一条仍是黑色，往下过渡到皮肤底色 */
 .has-cutout:not(.skin-black):not(.is-open) .island-shape { background: #000; }
 .has-cutout:not(.skin-black) .island-compact { --ink: #fff; color: #fff; }
@@ -944,34 +892,36 @@ html[data-island], html[data-island] body { background: transparent; overflow: h
   position: absolute; left: 50%; transform: translateX(-50%); overflow: hidden;
   background: var(--surface-glow), var(--surface);
   box-shadow: var(--edge);
+  contain: layout style;
   transition:
     width var(--morph-close) var(--smooth), height var(--morph-close) var(--smooth),
-    border-radius var(--morph-close) var(--smooth);
-  will-change: width, height;
+    border-radius var(--morph-close) var(--smooth), top 180ms var(--out);
 }
-.has-notch .island-shape { box-shadow: none; }
+.has-notch.is-docked .island-shape { box-shadow: none; }
 .island-shape.is-open {
   transition:
     width var(--morph-open) var(--spring), height var(--morph-open) var(--spring),
-    border-radius var(--morph-open) var(--out);
+    border-radius var(--morph-open) var(--out), top 180ms var(--out);
 }
+.is-dragging .island-shape, .is-dragging .island-compact, .is-dragging .panel-head { cursor: grabbing; }
 
 /* ---------- 胶囊 ---------- */
 .island-compact {
   position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; background: transparent;
   color: inherit; font: inherit; text-align: start; cursor: pointer;
-  opacity: 1; transition: opacity 160ms var(--out) 180ms;
+  opacity: 1; transition: opacity 150ms var(--out) 140ms;
 }
-.is-open > .island-compact { opacity: 0; pointer-events: none; transition: opacity 90ms var(--out); }
+.is-open > .island-compact { opacity: 0; pointer-events: none; transition: opacity 80ms var(--out); }
 .cap-inner {
   position: absolute; inset: 0; display: flex; align-items: center; gap: 8px; padding: 0 14px;
   font-size: .8125rem; font-weight: 600; color: var(--ink);
 }
-.has-notch .cap-inner { bottom: auto; height: var(--cap-height); display: grid; grid-template-columns: minmax(0, 1fr) var(--notch-width) minmax(0, 1fr); gap: 0; padding: 0 10px 0 16px; font-size: .75rem; }
+.has-notch .cap-inner { bottom: auto; height: var(--cap-height); font-size: .75rem; }
+.has-cutout .cap-inner { display: grid; grid-template-columns: minmax(0, 1fr) var(--notch-width) minmax(0, 1fr); gap: 0; padding: 0 10px 0 16px; }
 .cap-left, .cap-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .cap-left { color: var(--tone); }
 .cap-right { margin-inline-start: auto; color: var(--tone); }
-.has-notch .cap-right { justify-self: end; margin: 0; }
+.has-cutout .cap-right { justify-self: end; margin: 0; }
 .cap-label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .cap-cover { width: 22px; height: 22px; border-radius: 7px; object-fit: cover; }
 .cap-badge {
@@ -981,42 +931,26 @@ html[data-island], html[data-island] body { background: transparent; overflow: h
 .cap-count { font-style: normal; font-size: .6875rem; font-weight: 600; color: var(--muted); }
 .cap-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tone); animation: dot-pulse 1.4s ease-in-out infinite; }
 @keyframes dot-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--tone) 60%, transparent); } 50% { box-shadow: 0 0 0 5px transparent; } }
-.wave { display: inline-flex; align-items: center; gap: 2px; height: 16px; }
-.wave i { width: 2.5px; height: 14px; border-radius: 2px; background: var(--tone); transform: scaleY(.25); opacity: .55; transition: transform 200ms var(--out), opacity 200ms; }
-.wave.is-playing i { opacity: 1; animation: wave 760ms ease-in-out infinite alternate; }
-.wave i:nth-child(2) { animation-delay: -420ms; } .wave i:nth-child(3) { animation-delay: -180ms; } .wave i:nth-child(4) { animation-delay: -600ms; }
-@keyframes wave { from { transform: scaleY(.25); } to { transform: scaleY(1); } }
-.swap-enter-active { transition: opacity 200ms var(--out) 60ms, transform 260ms var(--out) 60ms, filter 200ms var(--out) 60ms; }
-.swap-leave-active { transition: opacity 120ms var(--out), transform 120ms var(--out), filter 120ms var(--out); }
-.swap-enter-from { opacity: 0; transform: translateY(5px) scale(.96); filter: blur(3px); }
-.swap-leave-to { opacity: 0; transform: translateY(-5px) scale(.96); filter: blur(3px); }
-
-/* 刘海下面的歌词“下巴” */
-.cap-chin {
-  position: absolute; left: 14px; right: 14px; top: calc(var(--cap-height) - 6px); height: var(--chin);
-  overflow: hidden; text-align: center; font-size: .75rem; font-weight: 600; line-height: var(--chin); color: var(--ink); opacity: .88;
-}
-.cap-chin-text { position: absolute; inset: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.lyric-enter-active { transition: opacity 260ms var(--out), transform 320ms var(--out), filter 260ms var(--out); }
-.lyric-leave-active { transition: opacity 160ms var(--out), transform 160ms var(--out), filter 160ms var(--out); }
-.lyric-enter-from { opacity: 0; transform: translateY(8px); filter: blur(2px); }
-.lyric-leave-to { opacity: 0; transform: translateY(-8px); filter: blur(2px); }
+.swap-enter-active { transition: opacity 180ms var(--out) 50ms, transform 240ms var(--out) 50ms; }
+.swap-leave-active { transition: opacity 110ms var(--out), transform 110ms var(--out); }
+.swap-enter-from { opacity: 0; transform: translateY(5px) scale(.96); }
+.swap-leave-to { opacity: 0; transform: translateY(-5px) scale(.96); }
 
 /* ---------- 面板 ---------- */
 .island-panel {
   position: absolute; top: 0; left: 50%;
   box-sizing: border-box; width: var(--panel-width); height: var(--panel-height);
   padding: var(--panel-top) 16px 14px;
-  opacity: 0; filter: blur(8px); transform: translateX(-50%) translateY(-6px);
-  transition: opacity 120ms var(--out), filter 120ms var(--out), transform 140ms var(--out);
+  opacity: 0; transform: translateX(-50%) translateY(-6px) scale(.98);
+  transition: opacity 110ms var(--out), transform 130ms var(--out);
   pointer-events: none;
 }
 .is-open .island-panel {
-  opacity: 1; filter: none; transform: translateX(-50%); pointer-events: auto;
-  transition: opacity 260ms var(--out) 130ms, filter 300ms var(--out) 130ms, transform 380ms var(--out) 110ms;
+  opacity: 1; transform: translateX(-50%) scale(1); pointer-events: auto;
+  transition: opacity 220ms var(--out) 100ms, transform 320ms var(--out) 90ms;
 }
 .head-actions { display: flex; align-items: center; gap: 2px; }
-.panel-head { display: flex; align-items: center; justify-content: space-between; height: 28px; margin-bottom: 8px; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; height: 28px; margin-bottom: 8px; cursor: grab; }
 .kicker { display: inline-flex; align-items: center; gap: 6px; font-size: .75rem; font-weight: 600; letter-spacing: .02em; color: var(--muted); }
 .kicker svg { color: var(--tone); }
 .ghost-btn {
@@ -1025,18 +959,12 @@ html[data-island], html[data-island] body { background: transparent; overflow: h
 }
 .panel-body { position: relative; height: var(--body-height); transition: height var(--morph-open) var(--spring); }
 .isl-card { position: absolute; inset: 0; display: flex; gap: 14px; align-items: center; }
-.isl-card-enter-active { transition: opacity 280ms var(--out) 60ms, transform 340ms var(--out) 60ms, filter 280ms var(--out) 60ms; }
-.isl-card-leave-active { transition: opacity 130ms var(--out), transform 130ms var(--out), filter 130ms var(--out); pointer-events: none; }
-.isl-card-enter-from { opacity: 0; transform: translateY(10px) scale(.97); filter: blur(4px); }
-.isl-card-leave-to { opacity: 0; transform: translateY(-8px) scale(.97); filter: blur(4px); }
+.isl-card-enter-active { transition: opacity 240ms var(--out) 50ms, transform 300ms var(--out) 50ms; }
+.isl-card-leave-active { transition: opacity 120ms var(--out), transform 120ms var(--out); pointer-events: none; }
+.isl-card-enter-from { opacity: 0; transform: translateY(10px) scale(.97); }
+.isl-card-leave-to { opacity: 0; transform: translateY(-8px) scale(.97); }
 
 /* 按钮 */
-.round {
-  display: grid; place-items: center; flex: none; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%;
-  background: var(--faint); color: var(--ink); transition: transform 160ms var(--out), background 160ms, opacity 160ms;
-}
-.round.is-main { width: 46px; height: 46px; background: var(--main-bg); color: var(--main-ink); }
-.round.is-quiet { background: transparent; color: var(--muted); }
 .pill {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 16px; border: 0; border-radius: 17px;
   background: var(--faint); color: var(--ink); font-size: .8125rem; font-weight: 600; white-space: nowrap;
@@ -1047,41 +975,9 @@ html[data-island], html[data-island] body { background: transparent; overflow: h
 .island-panel button:disabled { opacity: .5; }
 .island-panel button:focus-visible { outline: 2px solid var(--tone); outline-offset: 2px; }
 @media (hover: hover) and (pointer: fine) {
-  .round:hover:not(:disabled):not(.is-main), .ghost-btn:hover:not(:disabled), .pill:hover:not(:disabled):not(.is-main) { background: var(--hover); color: var(--ink); }
-  .round.is-main:hover:not(:disabled), .pill.is-main:hover:not(:disabled) { transform: scale(1.05); }
+  .ghost-btn:hover:not(:disabled), .pill:hover:not(:disabled):not(.is-main) { background: var(--hover); color: var(--ink); }
+  .pill.is-main:hover:not(:disabled) { transform: scale(1.05); }
 }
-
-/* 音乐 */
-.music-cover {
-  display: grid; place-items: center; flex: none; width: 92px; height: 92px; overflow: hidden; border-radius: 18px; color: rgba(255, 255, 255, .85);
-  background: linear-gradient(145deg, #174d80, #9054ae 70%, #de4b8d); box-shadow: 0 8px 22px rgba(0, 0, 0, .45);
-}
-.music-cover img { width: 100%; height: 100%; object-fit: cover; }
-.music-main { flex: 1; min-width: 0; display: grid; gap: 4px; align-content: center; }
-.music-title { display: grid; line-height: 1.3; }
-.music-title strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .9375rem; font-weight: 600; }
-.music-title span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .8125rem; color: var(--muted); }
-.seek { position: relative; height: 14px; display: flex; align-items: center; touch-action: none; }
-.seek::before { content: ''; position: absolute; left: 0; right: 0; height: 4px; border-radius: 2px; background: var(--faint); transition: height 160ms var(--out); }
-.seek-fill { position: absolute; left: 0; width: 100%; height: 4px; border-radius: 2px; background: var(--ink); transform-origin: left center; transition: transform 250ms linear, height 160ms var(--out); }
-.seek.is-dragging .seek-fill { transition: none; }
-.seek-knob { position: absolute; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--ink); transform: scale(0); transition: transform 160ms var(--out); }
-.seek.is-seekable { cursor: pointer; }
-.seek.is-seekable:hover::before, .seek.is-seekable:hover .seek-fill, .seek.is-dragging::before, .seek.is-dragging .seek-fill { height: 6px; }
-.seek.is-seekable:hover .seek-knob, .seek.is-dragging .seek-knob { transform: scale(1); }
-.seek-times { display: flex; justify-content: space-between; margin-top: -2px; font-size: .6875rem; color: var(--muted); font-variant-numeric: tabular-nums; }
-.transport { display: flex; align-items: center; justify-content: space-between; margin-top: 2px; }
-
-/* 音乐卡片 + 下面的歌词行 */
-.isl-card.is-music { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0; }
-.music-row { display: flex; gap: 14px; align-items: center; height: 112px; flex: none; }
-.music-lyric { position: relative; height: 30px; flex: none; overflow: hidden; }
-.music-lyric p {
-  position: absolute; inset: 0; margin: 0; display: flex; align-items: center; justify-content: center; gap: 8px;
-  overflow: hidden; white-space: nowrap; font-size: .8125rem;
-}
-.music-lyric strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--ink); }
-.music-lyric span { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; font-size: .75rem; color: var(--muted); }
 
 /* 通用任务卡 */
 .badge {
@@ -1122,6 +1018,10 @@ html[data-island], html[data-island] body { background: transparent; overflow: h
 /* 拖入文件 */
 .isl-drop { flex-direction: column; align-items: stretch; justify-content: center; gap: 8px; }
 .drop-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; height: 80px; }
+.drop-grid.is-quad { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 6px; }
+.drop-grid.is-quad .drop-target { display: flex; align-items: center; justify-content: center; gap: 6px; border-radius: 14px; padding: 0 8px; }
+.drop-grid.is-quad .drop-target strong { margin-top: 0; font-size: .8125rem; white-space: nowrap; }
+.drop-grid.is-quad .drop-target small { display: none; }
 .drop-target {
   display: grid; align-content: center; justify-items: center; gap: 2px; min-width: 0; padding: 0 8px;
   border: 1.5px dashed color-mix(in srgb, var(--tone) 55%, transparent); border-radius: 22px; color: var(--tone);
@@ -1175,10 +1075,10 @@ html[data-island], html[data-island] body { background: transparent; overflow: h
 
 @media (prefers-reduced-motion: reduce) {
   .island-shape, .island-shape.is-open, .island-panel, .is-open .island-panel, .island-compact, .is-open > .island-compact,
-  .lyric-enter-active, .lyric-leave-active, .isl-card-enter-active, .isl-card-leave-active, .swap-enter-active, .swap-leave-active, .chip-enter-active, .chip-leave-active,
-  .seek-fill, .bar span, .round, .pill, .drop-target { transition: none; }
+  .isl-card-enter-active, .isl-card-leave-active, .swap-enter-active, .swap-leave-active, .chip-enter-active, .chip-leave-active,
+  .bar span, .pill, .drop-target { transition: none; }
   .drop-done-icon { animation: none; }
-  .wave.is-playing i, .cap-dot { animation: none; }
+  .cap-dot { animation: none; }
   .bar.is-indeterminate span { animation-duration: 3s; }
   .isl-card-enter-from, .isl-card-leave-to, .swap-enter-from, .swap-leave-to { transform: none; filter: none; }
   .island-panel { filter: none; }

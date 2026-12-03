@@ -17,8 +17,25 @@ const failure = (statusCode, message) => Object.assign(new Error(message), { sta
 
 // 字幕与文本导出，前后端共用同一套格式
 const stamp = (ms, sep) => { const t = Math.max(0, Math.round(ms)), h = Math.floor(t / 3600000), m = Math.floor(t / 60000) % 60, s = Math.floor(t / 1000) % 60; return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}${sep}${String(t % 1000).padStart(3, '0')}` }
-export function toSrt(lines) { return lines.map((line, i) => `${i + 1}\n${stamp(line.start, ',')} --> ${stamp(line.end, ',')}\n${line.text}\n`).join('\n') }
-export function toText(lines) { return lines.map(line => line.text).join('').replace(/([。？！])/g, '$1\n').trim() + '\n' }
+const speakerNameMap = speakers => new Map((speakers || []).map(s => [s.id, s.name || s.id]))
+export function toSrt(lines, speakers) {
+  const names = speakerNameMap(speakers)
+  return lines.map((line, i) => {
+    const prefix = line.speaker ? `[${names.get(line.speaker) || line.speaker}] ` : ''
+    return `${i + 1}\n${stamp(line.start, ',')} --> ${stamp(line.end, ',')}\n${prefix}${line.text}\n`
+  }).join('\n')
+}
+export function toText(lines, speakers) {
+  if (!lines.some(line => line.speaker)) return lines.map(line => line.text).join('').replace(/([。？！])/g, '$1\n').trim() + '\n'
+  const names = speakerNameMap(speakers)
+  const turns = []
+  for (const line of lines) {
+    const spk = line.speaker || ''
+    if (!turns.length || turns[turns.length - 1].speaker !== spk) turns.push({ speaker: spk, text: line.text })
+    else turns[turns.length - 1].text += line.text
+  }
+  return turns.map(t => `${t.speaker ? (names.get(t.speaker) || t.speaker) + '：' : ''}${t.text}`).join('\n\n').trim() + '\n'
+}
 
 // 从标题、话题标签里挑热词：#话题、书名号里的词、较长的中文词组
 export function hotwordsFromTitle(title = '') {
@@ -94,13 +111,20 @@ export function saveTranscriptToHistory(db, asset, job) {
   return { historyId: history.id, index }
 }
 
-function runModel(python, models, wav, hotwords, job) {
+function runModel(python, models, wav, hotwords, job, { diarize = false, speakers = 0 } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(python, ['-I', script, models, wav, hotwords], { windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8', OMP_NUM_THREADS: process.env.OMP_NUM_THREADS || '4' } })
-    let out = '', err = ''
-    child.stdout.on('data', chunk => { out += chunk })
+    // 注意：python -I 会忽略 PYTHONIOENCODING / PYTHONUTF8 环境变量，必须通过命令行 -X utf8 强制整个进程（含 stdout 与第三方库 open()）使用 UTF-8，避免 Windows 上输出 GBK 导致中文乱码
+    const args = ['-I', '-X', 'utf8', script, models, wav, hotwords]
+    if (diarize) {
+      args.push('--diarize')
+      if (speakers > 0) args.push('--speakers', String(speakers))
+    }
+    const child = spawn(python, args, { windowsHide: true, env: { ...process.env, OMP_NUM_THREADS: process.env.OMP_NUM_THREADS || '4' } })
+    const outChunks = []
+    let err = ''
+    child.stdout.on('data', chunk => { outChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)) })
     child.stderr.on('data', chunk => {
-      err += chunk
+      err += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk)
       for (const m of String(chunk).matchAll(/PROGRESS (\d+) (\d+)/g)) Object.assign(job, { done: Number(m[1]), total: Number(m[2]) })
       if (err.length > 64 * 1024) err = err.slice(-32 * 1024)
     })
@@ -109,7 +133,7 @@ function runModel(python, models, wav, hotwords, job) {
     child.on('close', code => {
       if (job.status === 'cancelled') return reject(failure(499, '已取消'))
       if (code !== 0) return reject(failure(500, '转写失败：' + (err.trim().split('\n').filter(line => !line.startsWith('PROGRESS')).pop() || `退出码 ${code}`)))
-      try { resolve(JSON.parse(out)) } catch { reject(failure(500, '转写结果无法解析')) }
+      try { resolve(JSON.parse(Buffer.concat(outChunks).toString('utf8'))) } catch { reject(failure(500, '转写结果无法解析')) }
     })
   })
 }
@@ -137,17 +161,22 @@ export function registerTranscribe(app, db, { libraryDirectory = join(dataDirect
     throw failure(400, '请指定要转写的视频或音频')
   }
 
-  app.get('/api/transcribe/status', () => ({ available: !!findEngine('asr') && !!findEngine('ffmpeg'), asr: !!findEngine('asr'), ffmpeg: !!findEngine('ffmpeg'), running }))
+  const hasDiarize = () => existsSync(join(asrPaths().models, 'speaker', 'campplus.onnx'))
+
+  app.get('/api/transcribe/status', () => ({ available: !!findEngine('asr') && !!findEngine('ffmpeg'), asr: !!findEngine('asr'), ffmpeg: !!findEngine('ffmpeg'), diarize: !!findEngine('asr') && hasDiarize(), running }))
 
   app.post('/api/transcribe', (req, reply) => {
     const python = findEngine('asr'), ffmpeg = findEngine('ffmpeg')
     if (!python) return reply.code(503).send({ error: '语音转文字引擎未安装，请在“设置 → 转换引擎”中导入 asr 引擎包', engine: 'asr' })
     if (!ffmpeg) return reply.code(503).send({ error: '需要音视频处理引擎（FFmpeg）来提取音频', engine: 'media' })
+    const diarize = Boolean(req.body?.diarize)
+    const speakers = Math.max(0, Math.min(12, Math.floor(Number(req.body?.speakers) || 0)))
+    if (diarize && !hasDiarize()) return reply.code(503).send({ error: '当前语音引擎包不含说话人分离模型（speaker/campplus.onnx），请更新 asr 引擎包', engine: 'asr' })
     if (running) return reply.code(429).send({ error: '正在转写另一个文件，请稍后再试' })
     let from
     try { from = source(req.body) } catch (error) { return reply.code(error.statusCode || 400).send({ error: error.message }) }
     const hotwords = String(req.body?.hotwords || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean).slice(0, 20).join(' ')
-    const id = randomUUID(), job = { id, status: 'running', stage: from.headers ? '下载并提取音频' : '提取音频', extract: 0, done: 0, total: 0, started: Date.now(), hotwords, title: String(req.body?.title || '').slice(0, 80) }
+    const id = randomUUID(), job = { id, status: 'running', stage: from.headers ? '下载并提取音频' : '提取音频', extract: 0, done: 0, total: 0, started: Date.now(), hotwords, diarize, title: String(req.body?.title || '').slice(0, 80) }
     jobs.set(id, job)
     running++
     ;(async () => {
@@ -157,8 +186,8 @@ export function registerTranscribe(app, db, { libraryDirectory = join(dataDirect
         await extractAudio(ffmpeg, from.input, wav, from.headers, job)
         job.extract = 1
         if (job.status === 'cancelled') throw failure(499, '已取消')
-        job.stage = '识别语音'
-        const result = await runModel(python, asrPaths().models, wav, hotwords, job)
+        job.stage = diarize ? '识别语音与说话人' : '识别语音'
+        const result = await runModel(python, asrPaths().models, wav, hotwords, job, { diarize, speakers })
         Object.assign(job, { status: 'done', stage: '完成', result, seconds: (Date.now() - job.started) / 1000 })
         // 自动存进解析历史：存不上（比如记录已被删除）不影响这次转写结果
         if (from.asset) { try { job.savedTo = saveTranscriptToHistory(db, from.asset, job) || undefined } catch {} }
@@ -193,7 +222,7 @@ export function registerTranscribe(app, db, { libraryDirectory = join(dataDirect
     const name = String(query.name || 'transcript').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').slice(0, 80) || 'transcript'
     reply.header('Content-Type', format === 'srt' ? 'application/x-subrip; charset=utf-8' : 'text/plain; charset=utf-8')
     reply.header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name + '.' + format)}`)
-    return (format === 'srt' ? toSrt : toText)(result.lines)
+    return (format === 'srt' ? toSrt : toText)(result.lines, result.speakers)
   }
   app.get('/api/transcribe/:id/export', (req, reply) => {
     const job = jobs.get(req.params.id)
@@ -248,6 +277,21 @@ export function registerTranscribe(app, db, { libraryDirectory = join(dataDirect
     } catch (error) {
       return reply.code(error.statusCode || 500).send({ error: error.message })
     } finally { correcting = false }
+  })
+
+  // 说话人重命名：把“说话人 1 / 说话人 2”改成“主持人 / 嘉宾”等，同步更新内存任务和已保存的历史记录
+  app.post('/api/transcribe/speakers', { bodyLimit: 16 * 1024 }, (req, reply) => {
+    const body = req.body || {}
+    const job = body.jobId ? jobs.get(String(body.jobId)) : null
+    const saved = body.historyId != null && body.index != null ? savedTranscript(body.historyId, body.index) : null
+    const current = job?.status === 'done' && job.result ? job.result : saved ? JSON.parse(saved.data) : null
+    if (!current?.speakers?.length) return reply.code(404).send({ error: '转写结果不包含说话人信息' })
+    const incoming = new Map((Array.isArray(body.speakers) ? body.speakers : []).map(s => [String(s?.id || ''), String(s?.name || '').trim().slice(0, 24)]))
+    const speakers = current.speakers.map(s => ({ id: s.id, name: incoming.get(s.id) || s.name }))
+    const next = { ...current, speakers }
+    if (job?.status === 'done' && job.result) job.result = next
+    if (saved) db.prepare('UPDATE parse_transcripts SET data=? WHERE history_id=? AND video_index=?').run(JSON.stringify(next), Number(body.historyId), Number(body.index))
+    return reply.send({ result: next })
   })
 
   // 提取音频：把视频里的音轨抽成 m4a 文件下载（不转文字，不占用转写引擎）

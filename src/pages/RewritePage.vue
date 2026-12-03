@@ -1,12 +1,14 @@
 <script setup>
 // 稿子转写：把一段文字稿（视频转写结果、粘贴的文案）整理成文字稿、按目标平台改写或提炼要点；也可以只写一个想法或主题，直接出稿。
-// 调用“设置 → API 配置”里的 OpenAI 协议接口；请求经本机后端转发，结果流式显示，可编辑、复制、存为笔记。
+// 调用“设置 → 模型配置”里的 OpenAI 协议接口；请求经本机后端转发，结果流式显示，可编辑、复制、存为笔记。
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { IconWand, IconCopy, IconNotebook, IconPlayerStop, IconSettings, IconTrash, IconRestore, IconFileText, IconInfoCircle, IconHistory } from '@tabler/icons-vue'
+import { IconWand, IconCopy, IconNotebook, IconPlayerStop, IconSettings, IconTrash, IconRestore, IconFileText, IconInfoCircle, IconHistory, IconBook } from '@tabler/icons-vue'
 import AppDialog from '../components/AppDialog.vue'
+import SaveToObsidianDialog from '../components/knowledge/SaveToObsidianDialog.vue'
 import '../css/file-tools.css'
 import { readAiConfig, aiConfigured } from '../state/ai-config.js'
+import { modelConfigRevision } from '../state/model-config.js'
 import { takeRewriteHandoff } from '../state/rewrite.js'
 import { openSettings } from '../state/ui.js'
 import { startIslandTask } from '../state/island-tasks.js'
@@ -137,6 +139,7 @@ onMounted(() => {
   loadDefaultPrompts()
   loadHistory()
 })
+watch(modelConfigRevision, () => { configured.value = aiConfigured() }) // 设置里保存后，提示条马上消失
 onBeforeUnmount(() => controller?.abort())
 
 async function generate() {
@@ -256,6 +259,36 @@ function onSourceKey(event) {
   if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); if (canStart.value) generate() }
 }
 function clearAll() { source.value = ''; title.value = ''; output.value = ''; fields.value = null; error.value = '' }
+const obsidianOpen = ref(false), obsidianTitle = ref(''), obsidianContent = ref('')
+function openSaveObsidian() {
+  if (!output.value) return
+  const now = new Date().toLocaleString('zh-CN', { hour12: false })
+  const noteTitle = (fields.value?.title || title.value || `${resultLabel.value}稿件`).trim().slice(0, 60)
+  const plat = byPlatform(resultMode.value) ? platformName(resultPlatform.value) : ''
+  const tags = ['创作稿件', plat].filter(Boolean)
+  const parts = [
+    '---',
+    `title: "${noteTitle.replace(/"/g, '\\"')}"`,
+    plat ? `platform: ${plat}` : null,
+    `mode: ${resultLabel.value}`,
+    `archived: ${now}`,
+    `tags: [${tags.join(', ')}]`,
+    '---',
+    '',
+    `# ${noteTitle}`,
+    '',
+  ].filter(v => v !== null)
+  if (fields.value) {
+    if (fields.value.summary) parts.push(`> ${fields.value.summary.trim()}`, '')
+    parts.push(fields.value.body || output.value)
+    if (fields.value.tags) parts.push('', fields.value.tags)
+  } else {
+    parts.push(output.value)
+  }
+  obsidianTitle.value = noteTitle
+  obsidianContent.value = parts.join('\n').trim() + '\n'
+  obsidianOpen.value = true
+}
 
 async function copy(text = finalText(), what = '') {
   try {
@@ -292,8 +325,8 @@ async function saveNote() {
   <section class="file-tools-page rewrite-page" aria-label="稿子转写">
     <div v-if="!configured" class="rewrite-banner" role="status">
       <IconInfoCircle :size="18" aria-hidden="true" />
-      <p><strong>还没有配置大模型接口</strong>在“设置 → API 配置”里填写 OpenAI 协议的接口地址、API Key 和模型名称。Key 只保存在这台设备的浏览器里。</p>
-      <el-button size="small" type="primary" @click="openSettings('api')"><IconSettings :size="15" aria-hidden="true" />去配置</el-button>
+      <p><strong>还没有配置大模型接口</strong>在“设置 → 模型配置”里填写 OpenAI 协议的接口地址、API Key 和模型名称。Key 只保存在这台设备的浏览器里。</p>
+      <el-button size="small" type="primary" @click="openSettings('models', 'chat')"><IconSettings :size="15" aria-hidden="true" />去配置</el-button>
     </div>
 
     <div class="rewrite-modebar">
@@ -426,6 +459,7 @@ async function saveNote() {
           <div class="rewrite-result-tools">
             <span class="rewrite-count" role="status">{{ busy ? '生成中…' : fields ? '' : `${resultLength} 字` }}</span>
             <el-button size="small" :disabled="busy || !output" @click="copy()"><IconCopy :size="14" aria-hidden="true" />{{ fields ? '复制全部' : '复制' }}</el-button>
+            <el-button size="small" :disabled="busy || !output" @click="openSaveObsidian"><IconBook :size="14" aria-hidden="true" />存入 Obsidian</el-button>
             <el-button size="small" type="primary" :loading="saving" :disabled="busy || !output" @click="saveNote"><IconNotebook :size="14" aria-hidden="true" />存为笔记</el-button>
           </div>
         </div>
@@ -473,6 +507,7 @@ async function saveNote() {
         <p class="file-tools-note">结果可以直接修改。由 AI 生成，发布前请核对事实。</p>
       </section>
     </Transition>
+    <SaveToObsidianDialog v-model="obsidianOpen" :default-title="obsidianTitle" default-dir="创作稿件" :default-content="obsidianContent" storage-key="rewrite" />
   </section>
 </template>
 

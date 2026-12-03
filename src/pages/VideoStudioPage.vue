@@ -5,9 +5,14 @@
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox, ElProgress, ElTooltip } from 'element-plus'
 import { IconVideo, IconSparkles, IconSettings, IconPhotoPlus, IconX, IconDownload, IconCopy, IconTrash, IconInfoCircle, IconRefresh, IconAlertTriangle } from '@tabler/icons-vue'
-import StudioConfig from '../components/studio/StudioConfig.vue'
 import StudioSegmented from '../components/studio/StudioSegmented.vue'
+import StudioPromptEditor from '../components/studio/StudioPromptEditor.vue'
+import StudioModelPicker from '../components/studio/StudioModelPicker.vue'
+import { assetToDataUrl } from '../state/ai-assets.js'
+import { videoReference, restoreVideoAssetRef } from '../state/studio-refs.js'
 import { refreshServerJobs } from '../state/island-server-jobs.js'
+import { openSettings } from '../state/ui.js'
+import { modelConfigRevision } from '../state/model-config.js'
 import { readStudioConfig, studioConfigured, fileToDataUrl, MAX_REFERENCE_BYTES, REFERENCE_TYPES, formatTime } from '../state/studio-config.js'
 
 const FORM_KEY = 'workbench-video-studio'
@@ -22,13 +27,12 @@ const ACTIVE = new Set(['queued', 'in_progress', 'downloading'])
 
 const restore = () => { try { return JSON.parse(localStorage.getItem(FORM_KEY)) || {} } catch { return {} } }
 const saved = restore()
-const form = reactive({ prompt: saved.prompt || '', size: saved.size || '1280x720', seconds: saved.seconds || '8' })
+const form = reactive({ modelId: typeof saved.modelId === 'string' ? saved.modelId : '', prompt: saved.prompt || '', size: saved.size || '1280x720', seconds: saved.seconds || '8' })
 watch(form, value => { try { localStorage.setItem(FORM_KEY, JSON.stringify(value)) } catch {} }, { deep: true })
 
-const config = ref(readStudioConfig('video'))
+const config = computed(() => (modelConfigRevision.value, readStudioConfig('video', form.modelId))) // 在“设置 → 模型配置”或页面下拉里切换，这里马上更新
 const configured = computed(() => studioConfigured(config.value))
-const configOpen = ref(false)
-const reference = ref(null) // { name, dataUrl }
+const reference = videoReference // { name, dataUrl, assetId? }，跨页面切换保留
 const items = ref([])
 const errors = reactive({}) // 某条任务最近一次查询失败的原因（临时的，下一轮自动重试）
 const loading = ref(true), submitting = ref(false), dragging = ref(false)
@@ -46,7 +50,7 @@ const active = item => ACTIVE.has(item.status)
 const refNote = '参考图作为视频的第一帧。OpenAI 要求图片尺寸和所选分辨率一致，否则服务商会拒绝。单张 ≤ 20MB，PNG / JPG / WebP，也可以把图片拖进来。'
 const settingsNote = '不同模型支持的分辨率和时长不同，选了不支持的值服务商会报错；视频生成通常按秒计费，请留意额度。'
 const historyNote = '最多保留最近 50 条。视频保存在数据目录的 generated/videos 里，不包含在数据备份中。生成中的任务要开着这个页面（或下次打开时）才会推进。'
-const configTip = computed(() => configured.value ? '接口设置'
+const configTip = computed(() => configured.value ? '模型配置（设置里修改）'
   : '还没有配置视频接口。点这里填写 OpenAI 协议（Sora）的接口地址、API Key 和模型名称（如 sora-2），Key 只保存在这台设备的浏览器里。')
 const submitTip = computed(() => !configured.value ? '还没有配置视频接口，先点“设置”右边的“配置接口”。' : 'Ctrl / ⌘ + Enter 也可以提交')
 const canSubmit = computed(() => form.prompt.trim() && form.prompt.length <= MAX_PROMPT && !submitting.value)
@@ -61,6 +65,19 @@ async function setReference(file) {
 }
 function pick(event) { setReference(event.target.files[0]); event.target.value = '' }
 function drop(event) { dragging.value = false; setReference(event.dataTransfer.files[0]) }
+const videoRefs = computed(() => (reference.value ? [reference.value] : []))
+async function attachAssetRef(asset) {
+  if (reference.value?.assetId === asset.id) return 1
+  try {
+    const dataUrl = await assetToDataUrl(asset)
+    reference.value = { name: asset.name, dataUrl, assetId: asset.id }
+    return 1
+  } catch (e) {
+    ElMessage.error(e.message)
+    return 0
+  }
+}
+const plainPrompt = text => String(text || '').replace(/[@＠](图\d+)/g, '$1')
 
 // ───── 进度同步 ─────
 function schedule() {
@@ -94,13 +111,13 @@ async function loadHistory() {
 }
 
 async function submit() {
-  if (!configured.value) { configOpen.value = true; return }
+  if (!configured.value) { openSettings('models', 'video'); return }
   if (!canSubmit.value) return
   submitting.value = true
   try {
     const item = await api('/api/videos/generate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ config: config.value, prompt: form.prompt, size: form.size, seconds: form.seconds, reference: reference.value?.dataUrl }),
+      body: JSON.stringify({ config: config.value, prompt: plainPrompt(form.prompt), size: form.size, seconds: form.seconds, reference: reference.value?.dataUrl }),
     })
     items.value.unshift(item)
     ElMessage.success('已提交，视频需要几分钟，可以先做别的')
@@ -124,7 +141,7 @@ function reuse(item) {
 }
 const metaOf = item => [item.model, item.size, item.seconds ? `${item.seconds} 秒` : '', item.hasReference ? '带参考图' : '', item.bytes ? `${(item.bytes / 1024 / 1024).toFixed(1)} MB` : ''].filter(Boolean).join(' · ')
 
-onMounted(loadHistory)
+onMounted(() => { restoreVideoAssetRef(); loadHistory() })
 onBeforeUnmount(() => { gone = true; clearTimeout(timer) })
 watch(configured, schedule)
 </script>
@@ -136,9 +153,14 @@ watch(configured, schedule)
         <section class="studio-group">
           <div class="studio-group-head"><h2>提示词</h2><small :class="{ 'is-over': form.prompt.length > MAX_PROMPT }">{{ form.prompt.length }} / {{ MAX_PROMPT }}</small></div>
           <div class="studio-box">
-            <el-input v-model="form.prompt" type="textarea" class="studio-textarea is-bare" :autosize="{ minRows: 5, maxRows: 14 }" aria-label="提示词"
-              placeholder="描述镜头里发生什么：主体、动作、场景、光线、镜头运动，越具体越好。例如：清晨的海边，一个孩子牵着狗奔跑，镜头缓慢拉远，暖色逆光"
-              @keydown.enter.ctrl.prevent="submit" @keydown.enter.meta.prevent="submit" />
+            <StudioPromptEditor
+              v-model="form.prompt"
+              :references="videoRefs"
+              :attach-asset="attachAssetRef"
+              aria-label="提示词"
+              placeholder="描述镜头里发生什么：主体、动作、场景、光线、镜头运动，输入 @ 可引用资产库素材"
+              @submit="submit"
+            />
           </div>
         </section>
 
@@ -167,12 +189,8 @@ watch(configured, schedule)
                 <button type="button" class="studio-info" aria-label="设置说明"><IconInfoCircle :size="16" aria-hidden="true" /></button>
               </el-tooltip>
             </h2>
-            <!-- 模型名放在“设置”标题右边；还没配置接口时变成提醒色，悬停看说明 -->
-            <el-tooltip :content="configTip" placement="top" popper-class="studio-tip" :show-after="150">
-              <button type="button" class="studio-pill is-small" :class="{ 'is-warn': !configured }" :aria-label="configured ? `接口设置：${config.model}` : '还没有配置视频接口，点这里设置'" @click="configOpen = true">
-                <IconSettings :size="14" aria-hidden="true" /><span>{{ configured ? config.model : '配置接口' }}</span>
-              </button>
-            </el-tooltip>
+            <!-- 模型选择放在“设置”标题右边；支持在多个已启用视频模型间切换 -->
+            <StudioModelPicker v-model="form.modelId" kind="video" :tip="configTip" />
           </div>
           <div class="studio-list">
             <div class="studio-row studio-row--stack">
@@ -238,7 +256,5 @@ watch(configured, schedule)
         </div>
       </section>
     </div>
-
-    <StudioConfig v-model="configOpen" kind="video" @saved="config = $event" />
   </section>
 </template>

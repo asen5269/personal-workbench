@@ -30,10 +30,50 @@ export async function parsePlatform(url,platform,{fetchImpl=fetch}={}){
   if(platform==='youtube')return parseYouTube(url)
   if(platform==='x'){
     const id=url.match(/\/status\/(\d+)/)?.[1];if(!id)throw Error('请输入 X/Twitter 帖子链接')
+    const fmtAuthor=(name,screen)=>name&&screen?`${name} (@${screen})`:(name||screen||'')
+    const buildTitle=text=>{const first=String(text||'').split('\n').map(s=>s.trim()).find(Boolean)||'';return first.slice(0,80)}
+    // 1) 优先尝试 fxtwitter（支持作者、长推文/X Article、引用推文、高清图文与视频）
+    let fx=null
+    try{
+      const resp=await get(`https://api.fxtwitter.com/status/${id}`,true)
+      if(resp?.data?.tweet)fx=resp.data.tweet
+    }catch{}
+    if(fx){
+      const author=fmtAuthor(fx.author?.name,fx.author?.screen_name)
+      const articleBlocks=Array.isArray(fx.article?.content?.blocks)?fx.article.content.blocks.map(b=>b?.text||'').filter(Boolean).join('\n\n'):''
+      const mainText=articleBlocks||fx.article?.preview_text||fx.text||''
+      const quoteAuthor=fmtAuthor(fx.quote?.author?.name,fx.quote?.author?.screen_name)
+      const quoteBlock=fx.quote?.text?`\n\n> 引用 ${quoteAuthor||'原帖'}：\n> ${String(fx.quote.text).replace(/\n/g,'\n> ')}`:''
+      const fullContent=(mainText+quoteBlock).trim()
+      const title=fx.article?.title||buildTitle(mainText)||`X 帖子 ${id}`
+      const images=unique([
+        ...(fx.media?.photos||[]).map(p=>p.url),
+        fx.article?.cover_media?.media_info?.original_img_url,
+        ...(fx.media?.videos||[]).map(v=>v.thumbnail_url),
+        ...(fx.quote?.media?.photos||[]).map(p=>p.url),
+      ])
+      const variants=(fx.media?.videos||[]).flatMap(v=>{
+        const fmts=(v.formats||[]).filter(f=>(f.container||f.mime_type||'').includes('mp4')).map(f=>({url:f.url,declared:{bit_rate:f.bitrate}}))
+        return fmts.length?fmts:(v.url?[{url:v.url,declared:{}}]:[])
+      }).sort((a,b)=>(b.declared.bit_rate||0)-(a.declared.bit_rate||0))
+      const result={...base(platform,url),note_id:id,author,title,content:fullContent,images}
+      result.video_candidates=variants.filter(c=>/^https?:\/\//.test(c.url||''))
+      result.videos=unique(result.video_candidates.map(c=>c.url)).slice(0,1)
+      return result
+    }
+    // 2) 降级走 Twitter 官方公开 syndication 接口
     const {data}=await get(`https://cdn.syndication.twimg.com/tweet-result?id=${id}&lang=en&token=${((Number(id)/1e15)*Math.PI).toString(36).replace(/(0+|\.)/g,'')}`,true)
-    const result={...base(platform,url),note_id:id,title:data.text||'',images:unique((data.photos||[]).map(p=>p.url))}
+    const author=fmtAuthor(data.user?.name,data.user?.screen_name)
+    const mainText=data.note_tweet?.text||data.text||''
+    const quoteAuthor=fmtAuthor(data.quoted_tweet?.user?.name,data.quoted_tweet?.user?.screen_name)
+    const quoteBlock=data.quoted_tweet?.text?`\n\n> 引用 ${quoteAuthor||'原帖'}：\n> ${String(data.quoted_tweet.text).replace(/\n/g,'\n> ')}`:''
+    const fullContent=(mainText+quoteBlock).trim()
+    const result={...base(platform,url),note_id:id,author,title:buildTitle(mainText)||`X 帖子 ${id}`,content:fullContent,images:unique([...(data.photos||[]).map(p=>p.url),data.video?.poster])}
     const variants=(data.video?.variants||data.mediaDetails?.find(m=>m.type==='video')?.video_info?.variants||[]).filter(v=>(v.type||v.content_type)==='video/mp4').map(v=>({url:v.src||v.url,declared:{bit_rate:v.bitrate}})).sort((a,b)=>(b.declared.bit_rate||0)-(a.declared.bit_rate||0))
-    return finish(result,variants)
+    result.video_candidates=variants.filter(c=>/^https?:\/\//.test(c.url||''))
+    result.videos=unique(result.video_candidates.map(c=>c.url)).slice(0,1)
+    if((data.video||data.mediaDetails?.some(m=>m.type==='video'))&&!result.videos.length)result.warnings.push('仅获取到公开页面信息，视频可能需要登录或暂不可用')
+    return result
   }
   const page=await get(url), source=page.data,result=base(platform,page.url,source)
   if(platform==='xhs'){

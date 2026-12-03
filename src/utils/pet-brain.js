@@ -1,7 +1,7 @@
 // 桌宠的“脑子”：纯函数，决定下一步做什么、往哪走、现在该显示哪个动作。桌宠页面只负责执行。
 
 export const PET_SLOTS = [
-  ['idle', '待机'], ['walk', '走路'], ['sleep', '睡觉'], ['happy', '开心'], ['dance', '跟着音乐摇摆'], ['drag', '被拎起来'],
+  ['idle', '待机'], ['walk', '走路'], ['sleep', '睡觉'], ['happy', '开心'], ['drag', '被拎起来'],
 ]
 export const PET_SPEEDS = { slow: 28, normal: 55, fast: 95 } // 逻辑像素 / 秒
 export const PET_SIZE = { min: 64, max: 240, fallback: 96 }
@@ -43,15 +43,13 @@ export function fall(y, velocity, floor, dt) {
 }
 
 /**
- * 现在显示哪个动作：被拎着 > 正在掉 > 开心 > 被叫去睡觉 > 跟着音乐摇 > 平时的安排。
- * 听歌时不乱跑（walk 变成 dance），自己犯困睡着时音乐会把它叫起来。
+ * 现在显示哪个动作：被拎着 > 正在掉 > 开心 > 被叫去睡觉 > 平时的安排。
  * 鼠标停在它身上时走路先暂停（显示待机），移开再接着走。
  */
-export function resolveMode({ base, dragging, falling, happy, manualSleep, dancing, hovered = false }) {
+export function resolveMode({ base, dragging, falling, happy, manualSleep, hovered = false }) {
   if (dragging || falling) return 'drag'
   if (happy) return 'happy'
   if (manualSleep) return 'sleep'
-  if (dancing) return 'dance'
   if (hovered && base === 'walk') return 'idle'
   return base
 }

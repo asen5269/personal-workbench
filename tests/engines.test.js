@@ -2,6 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { createServer } from 'node:http'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, delimiter } from 'node:path'
 import { createEngineManager, PLATFORM } from '../server/lib/engines.js'
@@ -77,4 +80,85 @@ test('引擎包：拒绝不完整、未知、平台不符的包和扫描目录�
   assert.equal(listed.length, 4)
   assert.ok(listed.every(p => p.error || p.id))
   assert.deepEqual((await manager.status()).filter(e => e.source === 'imported'), [])
+})
+
+// 本地 HTTP 服务模拟 GitHub Releases：目录文件 + 引擎包，支持 Range
+async function serve(files, { interruptAfter = 0 } = {}) {
+  const hits = []
+  const server = createServer((req, res) => {
+    const file = files[req.url.slice(1)]
+    hits.push({ url: req.url, range: req.headers.range })
+    if (!file) { res.writeHead(404).end(); return }
+    const start = req.headers.range ? Number(/bytes=(\d+)-/.exec(req.headers.range)[1]) : 0
+    const body = file.subarray(start)
+    res.writeHead(start ? 206 : 200, { 'content-length': body.length })
+    if (interruptAfter && !start && req.url.endsWith('.wbpack')) { res.write(body.subarray(0, interruptAfter)); setTimeout(() => res.destroy(), 20); return }
+    res.end(body)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  return { base: `http://127.0.0.1:${server.address().port}`, hits, close: () => server.close() }
+}
+const catalogOf = (pack, extra = {}) => Buffer.from(JSON.stringify({ format: 'workbench-engine-catalog', platform: PLATFORM, engines: [{ id: 'pandoc', version: '3.6', file: 'pandoc.wbpack', size: pack.length, sha256: createHash('sha256').update(pack).digest('hex'), ...extra }] }))
+const settle = async manager => { while (['downloading', 'verifying', 'installing'].includes(manager.downloadStatus()?.state)) await new Promise(r => setTimeout(r, 10)); return manager.downloadStatus() }
+
+test('在线下载：读取目录、下载、校验后安装', async () => {
+  const { dir } = setup()
+  const pack = readFileSync(makePack(dir, 'pandoc', { format: 'workbench-engine', id: 'pandoc', version: '3.6', platform: PLATFORM }, [exe('pandoc')]))
+  const remote = await serve({ 'engines.json': catalogOf(pack), 'pandoc.wbpack': pack })
+  try {
+    const env = { PATH: '/usr/bin' + delimiter + '/bin' }
+    const manager = createEngineManager({ userDir: join(dir, 'data/engines'), env, catalogUrl: remote.base + '/engines.json' })
+    const [entry] = await manager.online()
+    assert.deepEqual([entry.id, entry.version, entry.installed], ['pandoc', '3.6', false])
+    assert.equal(entry.sha256, undefined)
+    await manager.download('pandoc')
+    const job = await settle(manager)
+    assert.equal(job.state, 'done', job.error)
+    assert.equal(env.WORKBENCH_PANDOC, join(manager.userDir, 'pandoc', exe('pandoc')))
+    assert.ok(!existsSync(join(manager.userDir, '.download-pandoc.part')))
+    assert.equal((await manager.online())[0].current, true)
+    await assert.rejects(manager.download('calc'), /没有这个引擎/)
+  } finally { remote.close() }
+})
+
+test('在线下载：校验和不符时丢弃，不安装', async () => {
+  const { dir } = setup()
+  const pack = readFileSync(makePack(dir, 'pandoc', { format: 'workbench-engine', id: 'pandoc', version: '3.6' }, [exe('pandoc')]))
+  const remote = await serve({ 'engines.json': catalogOf(pack, { sha256: 'a'.repeat(64) }), 'pandoc.wbpack': pack })
+  try {
+    const manager = createEngineManager({ userDir: join(dir, 'data/engines'), env: { PATH: '/usr/bin' }, catalogUrl: remote.base + '/engines.json' })
+    await manager.download('pandoc')
+    const job = await settle(manager)
+    assert.equal(job.state, 'error')
+    assert.match(job.error, /校验失败/)
+    assert.ok(!existsSync(join(manager.userDir, '.download-pandoc.part')))
+    assert.ok(!existsSync(join(manager.userDir, 'pandoc')))
+  } finally { remote.close() }
+})
+
+test('在线下载：连接中断后保留已下载部分，重试时断点续传', async () => {
+  const { dir } = setup()
+  const pack = readFileSync(makePack(dir, 'pandoc', { format: 'workbench-engine', id: 'pandoc', version: '3.6' }, [exe('pandoc'), 'pad.bin']))
+  const remote = await serve({ 'engines.json': catalogOf(pack), 'pandoc.wbpack': pack }, { interruptAfter: 100 })
+  try {
+    const manager = createEngineManager({ userDir: join(dir, 'data/engines'), env: { PATH: '/usr/bin' }, catalogUrl: remote.base + '/engines.json' })
+    await manager.download('pandoc')
+    assert.equal((await settle(manager)).state, 'error')
+    assert.equal(readFileSync(join(manager.userDir, '.download-pandoc.part')).length, 100)
+    await manager.download('pandoc')
+    const job = await settle(manager)
+    assert.equal(job.state, 'done', job.error)
+    assert.ok(remote.hits.some(h => h.range === 'bytes=100-'))
+  } finally { remote.close() }
+})
+
+test('在线下载：目录不可用或不安全时给出明确错误', async () => {
+  const { dir } = setup()
+  const mk = catalogUrl => createEngineManager({ userDir: join(dir, 'data/engines'), env: { PATH: '/usr/bin' }, catalogUrl })
+  await assert.rejects(mk('http://example.com/engines.json').online(), /必须是 https/)
+  const remote = await serve({ 'bad.json': Buffer.from('{"format":"x"}') })
+  try {
+    await assert.rejects(mk(remote.base + '/missing.json').online(), /尚未发布/)
+    await assert.rejects(mk(remote.base + '/bad.json').online(), /格式不正确/)
+  } finally { remote.close() }
 })

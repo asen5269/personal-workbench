@@ -101,8 +101,8 @@ test('灵动岛设置：默认全部开启，未登记的类型也显示', async
   assert.equal(islandSettings.pinned, false)
   assert.ok(ISLAND_KINDS.every(([kind]) => islandKindEnabled(kind)))
   assert.equal(islandKindEnabled('future-kind'), true)
-  islandSettings.kinds.music = false
-  assert.equal(islandKindEnabled('music'), false)
+  islandSettings.kinds.download = false
+  assert.equal(islandKindEnabled('download'), false)
 })
 
 test('图片、视频、发布任务整理成岛上的活动', async () => {
@@ -207,10 +207,10 @@ test('快捷菜单：只保留认识的页面，去重，最多 7 个，空的�
   assert.deepEqual(normalizeDock(undefined), DEFAULT_DOCK)
   assert.deepEqual(normalizeDock([]), DEFAULT_DOCK)
   assert.deepEqual(normalizeDock(['nope', 'x']), DEFAULT_DOCK)
-  assert.deepEqual(normalizeDock(['notes', 'notes', 'ghost', 'music']), ['notes', 'music'])
-  const all = ['overview', 'tasks', 'calendar', 'notes', 'library', 'bookshelf', 'music', 'parse', 'rewrite']
+  assert.deepEqual(normalizeDock(['notes', 'notes', 'ghost', 'library']), ['notes', 'library'])
+  const all = ['overview', 'tasks', 'calendar', 'notes', 'library', 'bookshelf', 'parse', 'rewrite']
   assert.equal(normalizeDock(all).length, DOCK_MAX)
-  assert.deepEqual(dockEntries(['music']).map(item => item.label), ['音乐'])
+  assert.deepEqual(dockEntries(['library']).map(item => item.label), ['资料库'])
 })
 
 test('快捷菜单里的页面都是真实存在的路由', async () => {

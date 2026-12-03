@@ -13,8 +13,8 @@
 // API Key 由前端随请求带来，只用于转发这一次请求，不落盘、不写日志；上游返回的图片地址不会带 Key。
 // 生成可能要一两分钟，所以在后台跑，前端轮询任务状态；图片一生成就存库，刷新页面不会丢。
 import { mkdirSync } from 'node:fs'
-import { writeFile, unlink, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { writeFile, readFile, unlink, stat } from 'node:fs/promises'
+import { join, basename, extname, isAbsolute } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { dataDirectory } from './app-paths.js'
 import { badRequest, httpError } from './http-error.js'
@@ -234,6 +234,47 @@ export function registerImageStudio(app, db, { fetchImpl = fetch, directory = jo
       const request = cleanReverseRequest(req.body)
       return { prompt: await reversePrompt(req.body?.config, request, { fetchImpl, signal: controller.signal }) }
     } catch (error) { return reply.code(error.statusCode || 500).send({ error: error.message }) }
+  })
+
+  // 灵动岛 / 桌宠拖入本机图片的一次性内存暂存（5 分钟过期、读取即焚，避免污染资料库）
+  const dropStages = new Map()
+  const DROP_IMAGE_MIMES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.bmp': 'image/bmp', '.avif': 'image/avif' }
+  const pruneDropStages = () => {
+    const now = Date.now()
+    for (const [id, entry] of dropStages) if (now - entry.created > 5 * 60_000) dropStages.delete(id)
+    while (dropStages.size > 10) dropStages.delete(dropStages.keys().next().value)
+  }
+
+  app.post('/api/images/drop-stage', { bodyLimit: 64 * 1024 }, async (req, reply) => {
+    const foreign = foreignOriginError(req)
+    if (foreign) return reply.code(403).send({ error: foreign })
+    if (req.headers['x-workbench-drop'] !== '1') return reply.code(403).send({ error: '仅允许桌面拖放请求' })
+    const rawPaths = Array.isArray(req.body?.paths) ? req.body.paths.filter(p => typeof p === 'string' && p.trim()).slice(0, 5) : []
+    if (!rawPaths.length) return reply.code(400).send({ error: '没有收到图片路径' })
+    const files = []
+    for (const filePath of rawPaths) {
+      if (!isAbsolute(filePath)) return reply.code(400).send({ error: '仅支持本机绝对路径' })
+      const ext = extname(filePath).toLowerCase()
+      const mime = DROP_IMAGE_MIMES[ext]
+      if (!mime) return reply.code(400).send({ error: `${basename(filePath)} 不是支持的图片格式` })
+      const info = await stat(filePath).catch(() => null)
+      if (!info?.isFile()) return reply.code(400).send({ error: `找不到图片文件：${basename(filePath)}` })
+      if (info.size <= 0 || info.size > 30 * 1024 * 1024) return reply.code(400).send({ error: `${basename(filePath)} 大小无效或超过 30MB` })
+      const buffer = await readFile(filePath)
+      files.push({ name: basename(filePath), mime, dataUrl: `data:${mime};base64,${buffer.toString('base64')}` })
+    }
+    pruneDropStages()
+    const id = randomUUID()
+    dropStages.set(id, { created: Date.now(), files })
+    return { id, count: files.length }
+  })
+
+  app.get('/api/images/drop-stage/:id', (req, reply) => {
+    pruneDropStages()
+    const entry = dropStages.get(req.params.id)
+    if (!entry) return reply.code(404).send({ error: '拖入的图片已过期或已被读取' })
+    dropStages.delete(req.params.id)
+    return { files: entry.files }
   })
 
   app.get('/api/images', () => ({ items: db.prepare(`SELECT ${columns} FROM gen_images ORDER BY created DESC, rowid DESC LIMIT ?`).all(HISTORY), limit: HISTORY }))

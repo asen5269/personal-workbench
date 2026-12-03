@@ -1,27 +1,30 @@
 <script setup>
 // 桌宠工坊：像聊天一样说一句“想要一只什么样的桌宠”（可以附一张自家宠物的照片），
-// 后端自动生成待机、走路、睡觉、开心、跟音乐摇摆、被拎起来 6 个动作（待机、走路、睡觉带动画帧），满意就一键换上。
+// 后端自动生成待机、走路、睡觉、开心、被拎起来 5 个动作（待机、走路、睡觉带动画帧），满意就一键换上。
 // 生成在后台跑（几分钟），这里每 2 秒刷新一次进度；离开页面再回来会接上。
-import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import StudioModelPicker from '../components/studio/StudioModelPicker.vue'
 import { ElMessage, ElMessageBox, ElTooltip } from 'element-plus'
 import { IconSettings, IconPhotoPlus, IconX, IconTrash, IconPlayerStop, IconRefresh, IconArrowUp, IconCheck, IconPaw, IconPencil, IconInfoCircle, IconAlertTriangle } from '@tabler/icons-vue'
-import StudioConfig from '../components/studio/StudioConfig.vue'
 import { imageModelCaps } from '../utils/image-models.js'
 import { bumpPetAssets } from '../state/pet.js'
 import { spriteFrameStyle } from '../utils/sprite-preview.js'
 import { isImeEnter } from '../utils/ime.js'
 import { openSettings } from '../state/ui.js'
+import { modelConfigRevision } from '../state/model-config.js'
 import { readStudioConfig, studioConfigured, fileToDataUrl, MAX_REFERENCE_BYTES, REFERENCE_TYPES, formatTime } from '../state/studio-config.js'
 
 const MAX_DESCRIPTION = 2000
 const isDesktop = Boolean(window.__WORKBENCH_DESKTOP__)
-const MOTIONS = [['idle', '待机'], ['walk', '走路'], ['sleep', '睡觉'], ['happy', '开心'], ['dance', '跟音乐摇摆'], ['drag', '被拎起来']]
+const MOTIONS = [['idle', '待机'], ['walk', '走路'], ['sleep', '睡觉'], ['happy', '开心'], ['drag', '被拎起来']]
 const EXAMPLES = ['一只写实风格的英短蓝猫', '圆滚滚的柴犬，二次元手绘风', '戴围巾的小企鹅，3D 黏土风', '照着我上传的照片，做成写实桌宠']
 
-const config = ref(readStudioConfig('image'))
+const PET_MODEL_KEY = 'workbench-pet-studio-model'
+const selectedModelId = ref((() => { try { return localStorage.getItem(PET_MODEL_KEY) || '' } catch { return '' } })())
+watch(selectedModelId, v => { try { localStorage.setItem(PET_MODEL_KEY, v || '') } catch {} })
+const config = computed(() => (modelConfigRevision.value, readStudioConfig('image', selectedModelId.value))) // 在“设置 → 模型配置”或右上角下拉里切换，这里马上更新
 const configured = computed(() => studioConfigured(config.value))
 const caps = computed(() => imageModelCaps(config.value.model))
-const configOpen = ref(false)
 const jobs = ref([])
 const loading = ref(true)
 const text = ref('')
@@ -36,7 +39,7 @@ let timer = 0
 
 const running = computed(() => jobs.value.some(job => job.status === 'running'))
 // 各处说明都收在小图标或按钮的悬停提示里
-const introNote = '说一句想要什么样的桌宠，或者传一张自家宠物的照片，6 个动作自动做好，满意就换上。'
+const introNote = '说一句想要什么样的桌宠，或者传一张自家宠物的照片，5 个动作自动做好，满意就换上。'
 const configProblem = computed(() => !configured.value || !caps.value.transparent)
 const configTip = computed(() => !configured.value ? '先配置图片接口（和“图片生成”共用）：OpenAI 协议的地址、API Key，模型要支持透明背景，比如 gpt-image-2.6。'
   : !caps.value.transparent ? `${caps.value.label}不支持透明背景，做不了桌宠，请换用 gpt-image-2.5 / 2.6 系列或 gpt-image-1。`
@@ -101,7 +104,7 @@ function onPaste(event) {
 }
 
 async function send() {
-  if (!configured.value) { configOpen.value = true; return }
+  if (!configured.value) { openSettings('models', 'image'); return }
   if (!canSend.value) return
   sending.value = true
   try {
@@ -121,7 +124,7 @@ function onKeydown(event) {
 }
 
 async function redo(job, slot) {
-  if (!configured.value) { configOpen.value = true; return }
+  if (!configured.value) { openSettings('models', 'image'); return }
   busy.value = `${job.id}:${slot}`
   try { upsert(await post(`/api/pet-studio/jobs/${job.id}/redo`, { config: config.value, slot })); schedule() } catch (error) { ElMessage.error(error.message) }
   busy.value = ''
@@ -177,12 +180,8 @@ onBeforeUnmount(() => clearTimeout(timer))
       </h1>
       <div class="pet-studio-tools">
         <button v-if="isDesktop" type="button" class="studio-link" @click="openSettings('pet')">桌宠设置</button>
-        <!-- 没配置接口、或模型做不了透明背景时，胶囊变成提醒色，悬停看原因 -->
-        <el-tooltip :content="configTip" placement="bottom-end" popper-class="studio-tip" :show-after="150">
-          <button type="button" class="studio-pill" :class="{ 'is-warn': configProblem }" :aria-label="configTip" @click="configOpen = true">
-            <IconAlertTriangle v-if="configProblem" :size="15" aria-hidden="true" /><IconSettings v-else :size="15" aria-hidden="true" /><span>{{ configured ? config.model : '配置接口' }}</span>
-          </button>
-        </el-tooltip>
+        <!-- 没配置接口、或模型做不了透明背景时，胶囊变成提醒色，悬停看原因；支持切换多个已启用图片模型 -->
+        <StudioModelPicker v-model="selectedModelId" kind="image" :small="false" :warn="configProblem" :tip="configTip" />
       </div>
     </header>
 
@@ -295,8 +294,6 @@ onBeforeUnmount(() => clearTimeout(timer))
         </el-tooltip>
       </div>
     </div>
-
-    <StudioConfig v-model="configOpen" kind="image" @saved="config = $event" />
   </section>
 </template>
 

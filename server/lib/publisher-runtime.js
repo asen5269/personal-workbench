@@ -2,6 +2,7 @@ import { spawn, execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readFile, mkdir, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { createChromeFillRuntime } from './publisher-cdp.js'
 
 export const PUBLISHER_REVISION = '3847fff01f5434a8a32829833163cd6723cabc59'
 const scripts = join(import.meta.dirname, '../python')
@@ -9,6 +10,8 @@ export function createPublisherRuntime(directory) {
   const engine = join(directory, 'engine')
   const python = join(engine, 'venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
   const children = new Map()
+  const cdp = createChromeFillRuntime(directory)
+  const cdpJobs = new Set()
   const writeLog = text => mkdir(join(directory, 'logs'), { recursive: true, mode: 0o700 })
     .then(() => writeFile(join(directory, 'logs', 'last-error.log'), text, { mode: 0o600 })).catch(() => {})
   async function status() {
@@ -17,7 +20,12 @@ export function createPublisherRuntime(directory) {
     let installation
     try { installation = JSON.parse(await readFile(join(engine, 'install-state.json'), 'utf8')) } catch {}
     if (installation?.status === 'running' && Date.now() - (installation.updated || 0) > 30 * 60_000) installation = { status: 'failed', message: '上次安装未完成，请重试' }
-    return { ready: installed?.revision === PUBLISHER_REVISION && existsSync(python) && (!installed.browser || existsSync(installed.browser)), revision: PUBLISHER_REVISION, installation }
+    return {
+      ready: installed?.revision === PUBLISHER_REVISION && existsSync(python) && (!installed.browser || existsSync(installed.browser)),
+      revision: PUBLISHER_REVISION,
+      installation,
+      chromeFill: cdp.status(),
+    }
   }
   function run(command, args, onEvent, timeout, key) {
     return new Promise((resolve, reject) => {
@@ -52,8 +60,16 @@ export function createPublisherRuntime(directory) {
   }
   return {
     status,
-    stop(id) { const child=children.get(id); if(child)child.kill(); return !!child },
-    close() { for(const child of children.values())child.kill() },
+    stop(id) {
+      const child = children.get(id)
+      if (child) { child.kill(); return true }
+      if (cdpJobs.has(id)) { cdp.stop(id); return true }
+      return false
+    },
+    close() {
+      for (const child of children.values()) child.kill()
+      cdp.close()
+    },
     async install(onEvent) {
       await mkdir(directory, { recursive: true })
       const candidates = [...new Set([process.env.WORKBENCH_PUBLISHER_PYTHON, 'python3.12', 'python3.11', 'python3.10', ...(process.platform === 'darwin' ? ['/opt/homebrew/bin/python3.12', '/usr/local/bin/python3.12', '/Library/Frameworks/Python.framework/Versions/3.10/bin/python3'] : []), process.platform === 'win32' ? 'python' : 'python3'].filter(Boolean))]
@@ -67,6 +83,11 @@ export function createPublisherRuntime(directory) {
       throw last
     },
     async execute(job, onEvent) {
+      if (job.mode === 'fill' || job.driver === 'chrome') {
+        cdpJobs.add(job.id)
+        try { return await cdp.execute(job, onEvent) }
+        finally { cdpJobs.delete(job.id) }
+      }
       if (!(await status()).ready) throw Error('请先在账号管理中安装发布引擎')
       const work = join(directory, 'runs', job.id)
       await mkdir(work, { recursive: true, mode: 0o700 })

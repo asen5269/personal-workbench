@@ -25,3 +25,7 @@ commands.allow = ["island_trash"]
 [[permission]]
 identifier = "allow-island-action"
 commands.allow = ["island_action"]
+
+[[permission]]
+identifier = "allow-island-drag"
+commands.allow = ["island_drag_start", "island_drag_move", "island_drag_end"]

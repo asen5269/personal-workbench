@@ -122,3 +122,22 @@ main:has(>.bookshelf-page.is-reading){padding-inline:16px}
   transform: translateX(100%);
   pointer-events: none;
 }
+
+.book-card-ops {
+  position: absolute;
+  right: 16px;
+  top: 20px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.shelf-book .book-remove {
+  position: static;
+  margin: 0;
+  padding: 6px;
+}
+.bookshelf-grid.is-grid .book-card-ops {
+  top: auto;
+  bottom: 14px;
+  right: 12px;
+}

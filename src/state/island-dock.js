@@ -9,7 +9,6 @@ export const DOCK_ITEMS = [
   { id: 'notes', label: '每日笔记', color: '#ffc40d' },
   { id: 'library', label: '资料库', color: '#0a84ff' },
   { id: 'bookshelf', label: '书架', color: '#a2845e' },
-  { id: 'music', label: '音乐', color: '#ff375f' },
   { id: 'parse', label: '自媒体解析', color: '#30b0c7' },
   { id: 'rewrite', label: '稿子转写', color: '#bf5af2' },
   { id: 'image-studio', label: '图片生成', color: '#ff9f0a' },
@@ -20,7 +19,7 @@ export const DOCK_ITEMS = [
   { id: 'info', label: '信息管理', color: '#636366' },
 ]
 export const DOCK_MAX = 7
-export const DEFAULT_DOCK = ['capture', 'overview', 'tasks', 'notes', 'library', 'music']
+export const DEFAULT_DOCK = ['capture', 'overview', 'tasks', 'notes', 'library', 'media-jobs']
 /** 快捷菜单里不是路由的项 */
 export const DOCK_ACTIONS = ['capture']
 
