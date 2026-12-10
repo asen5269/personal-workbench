@@ -2,8 +2,8 @@
 // 图片生成工作台：写提示词（可附参考图）→ 调用 OpenAI 协议的图片接口 → 结果存在本机，随时回看、下载、复用。
 // 生成在后台跑（可能一两分钟），这里轮询任务；刷新页面会接上还在跑的任务，已经生成好的图片都在历史里。
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
-import { ElMessage, ElMessageBox, ElPopover, ElTooltip } from 'element-plus'
-import { IconSparkles, IconSettings, IconPhotoPlus, IconX, IconDownload, IconCopy, IconTrash, IconPlayerStop, IconInfoCircle, IconPhotoEdit, IconRefresh, IconPhoto, IconChevronRight, IconWand, IconArrowBackUp, IconChevronDown, IconAlertTriangle, IconFolderOpen, IconFolderPlus } from '@tabler/icons-vue'
+import { ElImageViewer, ElMessage, ElMessageBox, ElPopover, ElTooltip } from 'element-plus'
+import { IconSparkles, IconSettings, IconPhotoPlus, IconX, IconDownload, IconCopy, IconTrash, IconPlayerStop, IconInfoCircle, IconPhotoEdit, IconRefresh, IconPhoto, IconChevronRight, IconWand, IconArrowBackUp, IconChevronDown, IconAlertTriangle, IconFolderOpen, IconFolderPlus, IconMaximize } from '@tabler/icons-vue'
 import AppDialog from '../components/AppDialog.vue'
 import StudioSegmented from '../components/studio/StudioSegmented.vue'
 import StudioStepper from '../components/studio/StudioStepper.vue'
@@ -114,6 +114,8 @@ const jobs = ref([])         // 正在生成的任务：{ id, prompt, n, started
 const items = ref([])        // 历史里的图片
 const loading = ref(true)
 const preview = ref(null)
+const fullscreen = ref(false)
+watch(preview, value => { if (!value) fullscreen.value = false })
 const now = ref(Date.now())
 const fileInput = ref(null)
 const moreOpen = ref(false)
@@ -561,9 +563,16 @@ onBeforeUnmount(() => { for (const stop of pollers.values()) stop(); pollers.cle
       </section>
     </div>
 
-    <AppDialog :model-value="!!preview" :title="preview ? '图片详情' : ''" :description="preview ? `${formatTime(preview.created)} · ${metaOf(preview)}` : ''" :width="760" class="studio-sheet" @update:model-value="preview = null">
+    <AppDialog :model-value="!!preview" :title="preview ? '图片详情' : ''" :description="preview ? `${formatTime(preview.created)} · ${metaOf(preview)}` : ''" :width="760" :close-on-press-escape="!fullscreen" class="studio-sheet" @update:model-value="preview = null">
       <template v-if="preview">
-        <div class="studio-preview"><img :src="fileUrl(preview)" :alt="preview.prompt" /></div>
+        <div class="studio-preview">
+          <img :src="fileUrl(preview)" :alt="preview.prompt" title="点击全屏查看" @click="fullscreen = true" />
+          <el-tooltip content="全屏查看" placement="left" popper-class="studio-tip">
+            <button type="button" class="studio-preview-full" aria-label="全屏查看图片" @click="fullscreen = true">
+              <IconMaximize :size="16" aria-hidden="true" />
+            </button>
+          </el-tooltip>
+        </div>
         <dl class="studio-detail">
           <dt>提示词</dt><dd>{{ preview.prompt }}</dd>
           <template v-if="preview.revisedPrompt"><dt>模型改写后的提示词</dt><dd>{{ preview.revisedPrompt }}</dd></template>
@@ -587,6 +596,15 @@ onBeforeUnmount(() => { for (const stop of pollers.values()) stop(); pollers.cle
         </div>
       </template>
     </AppDialog>
+
+    <ElImageViewer
+      v-if="fullscreen && preview"
+      :url-list="[fileUrl(preview)]"
+      :z-index="4000"
+      hide-on-click-modal
+      teleported
+      @close="fullscreen = false"
+    />
 
     <AppDialog v-model="assetDialog.open" title="存入资产库" :width="440">
       <el-form label-position="top" @submit.prevent="confirmSaveAsset">

@@ -1,0 +1,3 @@
+[[permission]]
+identifier = "allow-picker"
+commands.allow = ["pick_media_files", "pick_directory"]

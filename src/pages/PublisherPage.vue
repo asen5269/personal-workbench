@@ -178,8 +178,9 @@ async function api(path = '', method = 'GET', body) {
     method,
     ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   })
-  const data = await r.json()
-  if (!r.ok) throw Error(data.error || '请求失败')
+  const data = await r.json().catch(() => null)
+  if (!r.ok) throw Error(data?.error || (r.status >= 500 ? '本地服务暂未就绪，请稍后重试' : '请求失败'))
+  if (!data) throw Error('服务返回数据格式异常，请稍后重试')
   return data
 }
 
@@ -302,8 +303,13 @@ async function importFiles(files, cover = false) {
 async function pickDesktopPaths(kind, multiple = false) {
   const invoke = window.__TAURI__?.core?.invoke
   if (!invoke) return []
-  const paths = await invoke('pick_media_files', { kind, multiple })
-  return Array.isArray(paths) ? paths.filter(Boolean) : []
+  try {
+    const paths = await invoke('pick_media_files', { kind, multiple })
+    return Array.isArray(paths) ? paths.filter(Boolean) : []
+  } catch (e) {
+    ElMessage.error(typeof e === 'string' ? e : e?.message || '打开系统文件选择器失败')
+    return []
+  }
 }
 
 async function pickVideoOrNote() {
@@ -343,6 +349,7 @@ async function save() {
   await perform(async () => {
     const data = {
       ...editor.value,
+      draft: Boolean(editor.value.id && !editor.value.assets?.length),
       tags: tagText.value.split(/[,，\n]/).map(t => t.trim().replace(/^#+/, '')).filter(Boolean),
     }
     await api('/works' + (data.id ? '/' + data.id : ''), data.id ? 'PUT' : 'POST', data)
@@ -477,32 +484,6 @@ const coverUpload = ref(null)
 const videoPreview = ref(null)
 const selectedCoverRatios = ref(['3:4', '4:3'])
 const COVER_PREFS_KEY = 'workbench-pub-cover-prefs'
-const COVER_STYLE_PRESETS = [
-  {
-    id: 'history-illust',
-    label: '历史手绘大字',
-    includeText: true,
-    desc: '复古手绘漫画线稿+厚涂插画质感，暖黄与暗青戏剧光影对比，人物与核心历史道具居中特写，画面下方留出醒目排版区：上方白色粗体黑描边副标题，下方超大红金渐变粗体描边主标题，极具历史说书爆款点击欲',
-  },
-  {
-    id: 'portrait-bold',
-    label: '人物特写大字',
-    includeText: true,
-    desc: '高对比度电影级人物半身特写占画面 60%，背景柔和浅景深虚化，强光影轮廓，醒目高辨识度粗体中文大字标题，适合手机端缩略图一眼看清',
-  },
-  {
-    id: 'info-card',
-    label: '干货知识卡',
-    includeText: true,
-    desc: '现代高级杂志与知识博主封面排版，强视觉焦点实物或核心意象，构图干净留白克制，色彩明快高级，标题层级清晰锐利',
-  },
-  {
-    id: 'clean-art',
-    label: '纯画面无字',
-    includeText: false,
-    desc: '纯粹高质量视觉插画或电影镜头底图，构图饱满有叙事张力，严格禁止画面中出现任何文字、数字、字母、印章或水印',
-  },
-]
 
 function loadCoverPrefs() {
   try { return JSON.parse(localStorage.getItem(COVER_PREFS_KEY) || 'null') || {} }
@@ -510,7 +491,6 @@ function loadCoverPrefs() {
 }
 const savedCoverPrefs = loadCoverPrefs()
 
-const coverStyleId = ref(savedCoverPrefs.styleId || 'history-illust')
 const coverIncludeText = ref(savedCoverPrefs.includeText ?? true)
 const coverChainConsistent = ref(savedCoverPrefs.chainConsistent ?? true)
 const coverStyleRef = ref(savedCoverPrefs.styleRef || '')
@@ -537,18 +517,11 @@ function onLightboxKey(e) {
 function saveCoverPrefs() {
   try {
     localStorage.setItem(COVER_PREFS_KEY, JSON.stringify({
-      styleId: coverStyleId.value,
       includeText: coverIncludeText.value,
       chainConsistent: coverChainConsistent.value,
       styleRef: coverStyleRef.value,
     }))
   } catch {}
-}
-
-function selectCoverStyle(preset) {
-  coverStyleId.value = preset.id
-  coverIncludeText.value = preset.includeText
-  saveCoverPrefs()
 }
 
 async function onUploadStyleRef(file) {
@@ -597,7 +570,6 @@ async function planCoverPrompt() {
     ElMessage.warning('请先填写作品标题或简介')
     return
   }
-  const preset = COVER_STYLE_PRESETS.find(p => p.id === coverStyleId.value)
   coverPlanning.value = true
   try {
     const res = await fetch('/api/publisher/cover-plan', {
@@ -608,7 +580,7 @@ async function planCoverPrompt() {
         title,
         description,
         tags: tagText.value.trim(),
-        styleDesc: preset?.desc || '',
+        styleDesc: '',
         includeText: coverIncludeText.value,
         extra: coverPromptExtra.value.trim(),
       }),
@@ -738,7 +710,6 @@ async function generateSingleRatioCover(ratio, config, caps, baseInfo, reference
   const chosenRatio = caps.ratios.includes(ratio) ? ratio : fallbackRatio
   const sizeStr = imageSize(chosenRatio, '1k')
   const ratioHint = ratio === '3:4' ? '3:4 竖版短视频封面' : ratio === '4:3' ? '4:3 横版封面' : '16:9 宽屏视频封面'
-  const preset = COVER_STYLE_PRESETS.find(p => p.id === baseInfo.styleId)
 
   const textDirective = baseInfo.includeText
     ? [
@@ -756,7 +727,6 @@ async function generateSingleRatioCover(ratio, config, caps, baseInfo, reference
       ]
     : [
         `设计一张高点击率中文自媒体${ratioHint}。`,
-        preset ? `视觉风格：${preset.desc}` : '',
         baseInfo.extra ? `具体画面与构图：${baseInfo.extra}` : [
           baseInfo.title ? `作品主题：${baseInfo.title}` : '',
           baseInfo.desc ? `内容概要：${baseInfo.desc.slice(0, 220)}` : '',
@@ -827,7 +797,6 @@ async function generateAiCover() {
     desc: (editor.value.description || '').trim(),
     tags: tagText.value.trim(),
     extra: coverPromptExtra.value.trim(),
-    styleId: coverStyleId.value,
     includeText: coverIncludeText.value,
     mainTitle: coverMainTitle.value.trim(),
     subTitle: coverSubTitle.value.trim(),
@@ -1064,24 +1033,20 @@ const time = n => new Date(n).toLocaleString('zh-CN', { month: '2-digit', day: '
                     </el-button>
                   </div>
 
-                  <!-- 升级版 AI 出封面配置条：频道画风预设 + 风格参考图 + 主副标 + AI 策划提示词 + 先主后扩一致生成 -->
+                  <!-- AI 出封面配置条：主副标 + AI 策划提示词 + 风格参考图 + 先主后扩一致生成 -->
                   <div v-if="aiCoverOpen || coverGen.running" class="pub-ai-cover-drawer">
-                    <!-- 1. 频道画风预设 + 风格参考图 -->
+                    <!-- 1. 封面大字控制（主标 + 副标 + 开关 + AI 一键策划 + 风格参考图） -->
                     <div class="pub-ai-drawer-row">
-                      <span class="pub-ai-label">画风</span>
-                      <div class="pub-ratio-pills">
-                        <button
-                          v-for="preset in COVER_STYLE_PRESETS"
-                          :key="preset.id"
-                          type="button"
-                          class="pub-pill"
-                          :class="{ 'is-active': coverStyleId === preset.id }"
-                          :disabled="coverGen.running"
-                          @click="selectCoverStyle(preset)"
-                        >
-                          <span>{{ preset.label }}</span>
-                        </button>
-                      </div>
+                      <el-checkbox v-model="coverIncludeText" size="small" :disabled="coverGen.running" @change="saveCoverPrefs">
+                        画面带大字
+                      </el-checkbox>
+                      <template v-if="coverIncludeText">
+                        <el-input v-model="coverSubTitle" size="small" maxlength="24" :disabled="coverGen.running" placeholder="副标题（如：段祺瑞的小扇子）" />
+                        <el-input v-model="coverMainTitle" size="small" maxlength="14" :disabled="coverGen.running" placeholder="主标大字（如：徐树铮）" />
+                      </template>
+                      <el-button size="small" plain :loading="coverPlanning" :disabled="coverGen.running" :icon="IconSparkles" @click="planCoverPrompt">
+                        AI 策划提示词
+                      </el-button>
                       <div class="pub-style-ref-box">
                         <template v-if="coverStyleRef">
                           <img :src="coverStyleRef" alt="风格参考" class="pub-style-ref-thumb" />
@@ -1098,20 +1063,6 @@ const time = n => new Date(n).toLocaleString('zh-CN', { month: '2-digit', day: '
                           <el-button size="small" text :icon="IconPhoto" :disabled="coverGen.running">传风格参考图</el-button>
                         </ElUpload>
                       </div>
-                    </div>
-
-                    <!-- 2. 封面大字控制（主标 + 副标 + 开关 + AI 一键策划） -->
-                    <div class="pub-ai-drawer-row">
-                      <el-checkbox v-model="coverIncludeText" size="small" :disabled="coverGen.running" @change="saveCoverPrefs">
-                        画面带大字
-                      </el-checkbox>
-                      <template v-if="coverIncludeText">
-                        <el-input v-model="coverSubTitle" size="small" maxlength="24" :disabled="coverGen.running" placeholder="副标题（如：段祺瑞的小扇子）" />
-                        <el-input v-model="coverMainTitle" size="small" maxlength="14" :disabled="coverGen.running" placeholder="主标大字（如：徐树铮）" />
-                      </template>
-                      <el-button size="small" plain :loading="coverPlanning" :disabled="coverGen.running" :icon="IconSparkles" @click="planCoverPrompt">
-                        AI 策划提示词
-                      </el-button>
                     </div>
 
                     <!-- 3. 可预览可微调的画面提示词 -->

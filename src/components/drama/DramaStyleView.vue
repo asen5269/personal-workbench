@@ -1,12 +1,25 @@
 <script setup>
-import { ref, computed } from 'vue'
-import { IconSparkles, IconDeviceFloppy, IconCopy, IconPhoto, IconUpload, IconChevronDown, IconChevronUp } from '@tabler/icons-vue'
+import { ref, reactive, computed, watch } from 'vue'
+import {
+  IconSparkles, IconDeviceFloppy, IconCopy, IconPhoto, IconUpload,
+  IconChevronDown, IconChevronUp, IconPlus, IconWand
+} from '@tabler/icons-vue'
+import AppDialog from '../AppDialog.vue'
+import DramaStyleCardGrid from './DramaStyleCardGrid.vue'
+import { isImeEnter } from '../../utils/ime.js'
 
 const props = defineProps({
   project: { type: Object, required: true },
   directorCards: { type: Array, default: () => [] },
+  previewBusyIds: { type: Array, default: () => [] },
+  batchPreview: {
+    type: Object,
+    default: () => ({ running: false, cancelled: false, total: 0, done: 0, failed: 0, currentName: '' }),
+  },
   busyStyle: Boolean,
   busyLookdev: Boolean,
+  busyRecommend: Boolean,
+  recommendResult: { type: Object, default: null },
   visualForms: { type: Array, required: true },
   aspectRatios: { type: Array, required: true },
   promptLangs: { type: Array, required: true },
@@ -18,15 +31,30 @@ const props = defineProps({
   visualBases: { type: Array, required: true },
 })
 
-const emit = defineEmits(['generate-style', 'save-style', 'select-card', 'generate-lookdev', 'upload-lookdev', 'copy', 'preview'])
+const emit = defineEmits([
+  'generate-style', 'save-style', 'select-card', 'generate-lookdev',
+  'upload-lookdev', 'copy', 'preview', 'recommend', 'save-custom-card', 'delete-custom-card',
+  'generate-card-preview', 'batch-generate-previews', 'stop-batch-previews', 'upload-card-preview',
+])
 
 const styleInstruction = ref('')
 const showDetailRules = ref(false)
 const uploadInput = ref(null)
 
+const recommendQuery = ref(props.project?.idea_text || '')
+watch(() => props.project?.id, () => {
+  recommendQuery.value = props.project?.idea_text || ''
+})
+
 const activeCard = computed(() => (
   props.directorCards.find(c => c.id === props.project.locks?.directorCardId) || props.directorCards[0] || null
 ))
+
+const cardPreviewMap = computed(() => {
+  const map = new Map()
+  for (const c of props.directorCards) map.set(c.id, c.previewImageUrl || '')
+  return map
+})
 
 const COMBAT_HINTS = {
   auto: '有打斗时由 AI 按题材定档',
@@ -42,16 +70,71 @@ function pickUpload(e) {
   e.target.value = ''
   if (file) emit('upload-lookdev', file)
 }
+
+function runRecommend() {
+  if (props.busyRecommend) return
+  emit('recommend', {
+    query: recommendQuery.value || props.project.idea_text || props.project.title || '',
+    visual_base: '',
+  })
+}
+
+function onRecommendEnter(e) {
+  if (isImeEnter(e)) return
+  runRecommend()
+}
+
+// 自定义风格卡弹窗
+const customOpen = ref(false)
+const customForm = reactive({
+  name: '',
+  base: '真人实拍质感',
+  phrase: '',
+  eraHint: '',
+  artDirection: '',
+  lighting: '',
+  palette: '',
+  cameraRules: '',
+  fixedRules: '',
+  pitfall: '',
+  fight: 1,
+  vfx: 1,
+})
+
+function openCustomDialog() {
+  const sb = props.project.style_bible || {}
+  customForm.name = ''
+  customForm.base = props.project.locks?.visualBase || '真人实拍质感'
+  customForm.phrase = [sb.artDirection, sb.lighting, sb.palette].filter(Boolean).join('·').slice(0, 120)
+  customForm.eraHint = sb.era || ''
+  customForm.artDirection = sb.artDirection || ''
+  customForm.lighting = sb.lighting || ''
+  customForm.palette = sb.palette || ''
+  customForm.cameraRules = sb.cameraRules || ''
+  customForm.fixedRules = sb.fixedRules || ''
+  customForm.pitfall = ''
+  customForm.fight = 1
+  customForm.vfx = 1
+  customOpen.value = true
+}
+
+function submitCustomCard() {
+  if (!customForm.name.trim()) return
+  emit('save-custom-card', { ...customForm })
+  customOpen.value = false
+}
+
+const stars = n => (Number(n) > 0 ? '★'.repeat(Math.min(3, Number(n))) : '—')
 </script>
 
 <template>
   <div class="drama-lookdev-layout">
-    <!-- 左栏：老李创作基准锁 + 导演卡 + 高级美术规则 -->
+    <!-- 左栏：创作基准锁 + 导演卡 + 智能推荐 + 高级美术规则 -->
     <section class="drama-panel">
       <div class="drama-panel-head">
         <div>
           <h3>导演锁与画风</h3>
-          <span class="ds-muted-sub">改动会自动保存；之后提取角色、拆分镜都按这里的设定生成</span>
+          <span class="ds-muted-sub">改动会自动保存；内置 {{ directorCards.length }} 组风格卡，支持按题材推荐与自定义</span>
         </div>
         <div class="drama-head-actions">
           <el-button :loading="busyStyle" type="primary" plain @click="emit('generate-style', styleInstruction)">
@@ -63,7 +146,7 @@ function pickUpload(e) {
         </div>
       </div>
 
-      <!-- 场景方案对比示意卡片：消除 45°等轴测 vs 五宫格 心智落差 -->
+      <!-- 场景方案对比示意卡片 -->
       <div class="ds-scheme-group">
         <label class="ds-group-label">场景工程方案（决定场景参考图的出图形态）</label>
         <div class="ds-scheme-cards">
@@ -154,29 +237,84 @@ function pickUpload(e) {
         </div>
       </div>
 
-      <!-- 导演画风卡网格 -->
-      <div class="drama-field">
-        <div class="drama-panel-head">
-          <label style="font-size:12.5px;font-weight:500;color:var(--color-muted)">导演画风卡（点击切换；支持一键套用到细则）</label>
-          <el-button size="small" plain @click="emit('select-card', project.locks.directorCardId, true)">
-            将当前卡写入详细定调
+      <!-- 按题材智能推荐 -->
+      <div class="ds-recommend-box">
+        <div class="ds-recommend-bar">
+          <el-input
+            v-model="recommendQuery"
+            size="small"
+            clearable
+            placeholder="输入题材或画面氛围，如：2000年代盗墓写实纪录片、仙侠打斗、都市悬疑…"
+            @keydown.enter="onRecommendEnter"
+          />
+          <el-button size="small" type="primary" plain :loading="busyRecommend" @click="runRecommend">
+            <IconWand :size="14" />按题材推荐
           </el-button>
         </div>
-        <div class="ds-card-picker">
-          <button
-            v-for="card in directorCards"
-            :key="card.id"
-            type="button"
-            class="ds-style-chip"
-            :class="{ 'is-active': project.locks.directorCardId === card.id }"
-            @click="emit('select-card', card.id, false)"
-          >
-            <strong>{{ card.name }}</strong>
-            <small>{{ card.base }}</small>
-          </button>
+
+        <div v-if="recommendResult" class="ds-recommend-panel">
+          <div class="ds-recommend-meta">
+            <span>判定：{{ recommendResult.combat ? '含打斗' : '偏文戏/非动作' }}（{{ recommendResult.combatReason }}）</span>
+            <span v-if="recommendResult.vfxHigh">· 高特效</span>
+            <span v-if="recommendResult.routeKeyword">· 命中「{{ recommendResult.routeKeyword }}」</span>
+            <span v-if="recommendResult.excluded?.length" class="ds-muted-sub">· 已排除 {{ recommendResult.excluded.length }} 组不适配卡</span>
+          </div>
+          <div class="ds-recommend-list">
+            <button
+              v-for="c in recommendResult.candidates"
+              :key="c.id"
+              type="button"
+              class="ds-rec-card"
+              :class="{ 'is-active': project.locks.directorCardId === c.id }"
+              @click="emit('select-card', c.id, true)"
+            >
+              <div v-if="cardPreviewMap.get(c.id)" class="ds-rec-thumb">
+                <img :src="cardPreviewMap.get(c.id)" :alt="c.name" loading="lazy" />
+              </div>
+              <div class="ds-rec-head">
+                <strong>{{ c.name }}</strong>
+                <span class="drama-badge is-muted">{{ c.base }}</span>
+              </div>
+              <small>打斗 {{ stars(c.fight) }} · 特效 {{ stars(c.vfx) }} · 落地度 {{ c.readiness || 'A' }}</small>
+              <small v-if="c.pitfall" class="ds-rec-warn">避坑：{{ c.pitfall }}</small>
+            </button>
+          </div>
         </div>
+      </div>
+
+      <!-- 导演画风卡可视化缩略图网格 -->
+      <div class="drama-field">
+        <div class="drama-panel-head">
+          <label style="font-size:12.5px;font-weight:500;color:var(--color-muted)">
+            导演与视觉风格卡（共 {{ directorCards.length }} 组 · 看图对比光影与质感）
+          </label>
+          <div class="drama-head-actions">
+            <el-button size="small" plain @click="openCustomDialog">
+              <IconPlus :size="14" />存为自定义卡
+            </el-button>
+            <el-button size="small" plain @click="emit('select-card', project.locks.directorCardId, true)">
+              将当前卡写入详细定调
+            </el-button>
+          </div>
+        </div>
+
+        <DramaStyleCardGrid
+          :cards="directorCards"
+          :selected-id="project.locks.directorCardId"
+          :visual-bases="visualBases"
+          :preview-busy-ids="previewBusyIds"
+          :batch-preview="batchPreview"
+          @select="id => emit('select-card', id, false)"
+          @generate-preview="payload => emit('generate-card-preview', payload)"
+          @batch-generate="list => emit('batch-generate-previews', list)"
+          @stop-batch="emit('stop-batch-previews')"
+          @upload-preview="payload => emit('upload-card-preview', payload)"
+          @preview-image="url => emit('preview', url)"
+          @delete-custom="card => emit('delete-custom-card', card)"
+        />
         <span v-if="activeCard" class="ds-muted-sub" style="margin-top:4px">
-          美学短语：{{ activeCard.phrase }}
+          当前已选「{{ activeCard.name }}」· 美学短语：{{ activeCard.phrase }}
+          <template v-if="activeCard.pitfall">（避坑：{{ activeCard.pitfall }}）</template>
         </span>
       </div>
 
@@ -259,5 +397,57 @@ function pickUpload(e) {
         <el-input v-model="project.style_bible.lookdevPrompt" type="textarea" :rows="7" placeholder="点击左栏「AI 提炼风格定调」或「将当前卡写入详细定调」会自动填入；也可手写后点上方「生成定调图」直接出图…" />
       </div>
     </section>
+
+    <!-- 存为自定义风格卡弹窗 -->
+    <AppDialog v-model="customOpen" title="保存自定义风格卡" width="560px">
+      <div class="drama-form-grid">
+        <div class="drama-field">
+          <label>风格卡名称</label>
+          <el-input v-model="customForm.name" placeholder="如：千禧年北方刑侦DV纪实" />
+        </div>
+        <div class="drama-field">
+          <label>影像基底</label>
+          <el-select v-model="customForm.base">
+            <el-option v-for="b in visualBases" :key="b" :value="b" :label="b" />
+          </el-select>
+        </div>
+        <div class="drama-field is-full">
+          <label>核心美学短语（直接进提示词）</label>
+          <el-input v-model="customForm.phrase" placeholder="如：2000年代DV纪实·CCD深景深·现场可用光…" />
+        </div>
+        <div class="drama-field is-full">
+          <label>时代与器物基准</label>
+          <el-input v-model="customForm.eraHint" />
+        </div>
+        <div class="drama-field is-full">
+          <label>画风与渲染质感</label>
+          <el-input v-model="customForm.artDirection" type="textarea" :rows="2" />
+        </div>
+        <div class="drama-field">
+          <label>光影基调</label>
+          <el-input v-model="customForm.lighting" type="textarea" :rows="2" />
+        </div>
+        <div class="drama-field">
+          <label>色彩方案</label>
+          <el-input v-model="customForm.palette" type="textarea" :rows="2" />
+        </div>
+        <div class="drama-field">
+          <label>打斗适配（0~3星）</label>
+          <el-input-number v-model="customForm.fight" :min="0" :max="3" style="width:100%" />
+        </div>
+        <div class="drama-field">
+          <label>特效承载（0~3星）</label>
+          <el-input-number v-model="customForm.vfx" :min="0" :max="3" style="width:100%" />
+        </div>
+        <div class="drama-field is-full">
+          <label>易跑偏避坑提示（可选）</label>
+          <el-input v-model="customForm.pitfall" placeholder="如：禁现代滤镜与大光圈浅景深" />
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="customOpen = false">取消</el-button>
+        <el-button type="primary" :disabled="!customForm.name.trim()" @click="submitCustomCard">保存风格卡</el-button>
+      </template>
+    </AppDialog>
   </div>
 </template>

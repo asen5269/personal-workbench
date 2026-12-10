@@ -398,9 +398,10 @@ export function registerPublisher(app, db, { directory = join(dataDirectory, 'pu
           covers[ratio] = cid
         }
       }
+      const isDraft = body.draft === true
       if (assets.length > 18 || assets.some(id => typeof id !== 'string' || !asset(id))) throw fail(400,'作品素材无效')
-      if (kind === 'video' && (assets.length !== 1 || asset(assets[0]).type !== 'video')) throw fail(400,'请选择一个视频')
-      if (kind === 'note' && (!assets.length || assets.some(id => asset(id).type !== 'image'))) throw fail(400,'图文作品需要图片')
+      if (kind === 'video' && ((!isDraft && assets.length !== 1) || (assets.length && (assets.length !== 1 || asset(assets[0]).type !== 'video')))) throw fail(400,'请选择一个视频')
+      if (kind === 'note' && ((!isDraft && !assets.length) || assets.some(id => asset(id).type !== 'image'))) throw fail(400,'图文作品需要图片')
       if (kind === 'article' && (!description || assets.some(id => asset(id).type !== 'image'))) throw fail(400,'请填写文章正文，配图须为图片')
       if (cover && asset(cover)?.type !== 'image') throw fail(400,'封面必须为图片')
       const primaryCover = cover || covers['3:4'] || covers['4:3'] || covers['16:9'] || ''
@@ -435,6 +436,8 @@ export function registerPublisher(app, db, { directory = join(dataDirectory, 'pu
       }
       const w=work(req.params.id), ids=req.body?.accounts
       if(!w)throw fail(404,'作品不存在')
+      if(w.kind==='video'&&(w.assets.length!==1||asset(w.assets[0])?.type!=='video'))throw fail(400,'请先在作品编辑页上传或关联视频素材')
+      if(w.kind==='note'&&(!w.assets.length||w.assets.some(id=>asset(id)?.type!=='image')))throw fail(400,'图文作品需要先添加至少一张图片')
       if(!Array.isArray(ids)||!ids.length||ids.length>10||new Set(ids).size!==ids.length)throw fail(400,'请选择 1–10 个账号')
       const selected=ids.map(account)
       for(const a of selected){

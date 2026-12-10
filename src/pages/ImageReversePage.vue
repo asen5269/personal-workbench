@@ -4,8 +4,9 @@
 // 图片先在浏览器里缩到最长边 1568 像素、转成 JPEG 再发，省流量也省 token；最近 30 条结果连同小缩略图存在本机浏览器里。
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox, ElTooltip } from 'element-plus'
-import { IconPhotoScan, IconPhotoPlus, IconX, IconCopy, IconSparkles, IconPlayerStop, IconInfoCircle, IconTrash, IconRefresh, IconSettings } from '@tabler/icons-vue'
+import { ElImageViewer, ElMessage, ElMessageBox, ElTooltip } from 'element-plus'
+import { IconPhotoScan, IconPhotoPlus, IconX, IconCopy, IconSparkles, IconPlayerStop, IconInfoCircle, IconTrash, IconRefresh, IconSettings, IconMaximize } from '@tabler/icons-vue'
+import AppDialog from '../components/AppDialog.vue'
 import StudioSegmented from '../components/studio/StudioSegmented.vue'
 import { readAiConfig, aiConfigured } from '../state/ai-config.js'
 import { modelConfigRevision } from '../state/model-config.js'
@@ -14,7 +15,7 @@ import { formatTime } from '../state/studio-config.js'
 import { pendingImageDrop, consumePendingImageDrop } from '../state/pending-image-drop.js'
 
 const FORM_KEY = 'workbench-image-reverse', HISTORY_KEY = 'workbench-image-reverse-history', IMAGE_FORM_KEY = 'workbench-image-studio'
-const MAX_HISTORY = 30, MAX_INPUT_BYTES = 30 * 1024 * 1024, MAX_EDGE = 1568, THUMB_EDGE = 160, MAX_EXTRA = 500
+const MAX_HISTORY = 30, MAX_INPUT_BYTES = 30 * 1024 * 1024, MAX_EDGE = 1568, PREVIEW_EDGE = 1024, THUMB_EDGE = 160, MAX_EXTRA = 500
 
 const formatOptions = [{ value: 'natural', label: '通用' }, { value: 'midjourney', label: 'Midjourney' }, { value: 'tags', label: '标签' }]
 const focusOptions = [{ value: 'full', label: '完整复刻' }, { value: 'style', label: '只要风格' }]
@@ -26,7 +27,7 @@ const focusTip = '完整复刻：主体、场景和风格都写，尽量画出�
 const languageTip = '只对“通用”格式生效；Midjourney 和标签格式固定用英文。'
 const modelTip = '接口地址和 Key 用“设置 → 模型配置”里的，模型默认也用那边的。那边的模型不支持识图时，在这里另填一个（如 gpt-4o、gpt-4.1、qwen-vl、glm-4v）。'
 const configTip = '还没有配置对话模型。反推用“设置 → 模型配置”里的接口地址和 Key，模型要支持识图，点这里去填写。'
-const historyTip = `最多保留最近 ${MAX_HISTORY} 条，只存在这台设备的浏览器里；原图不保存。`
+const historyTip = `最多保留最近 ${MAX_HISTORY} 条，只存在这台设备的浏览器里；可点击记录弹窗预览图片与提示词。`
 const label = (options, value) => options.find(o => o.value === value)?.label || value
 
 const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback } catch { return fallback } }
@@ -81,7 +82,7 @@ async function useFile(file) {
   const url = URL.createObjectURL(file)
   try {
     const img = await loadImage(url)
-    image.value = { name: file.name || '粘贴的图片', dataUrl: render(img, MAX_EDGE, 0.9), thumb: render(img, THUMB_EDGE, 0.75), width: img.naturalWidth, height: img.naturalHeight }
+    image.value = { name: file.name || '粘贴的图片', dataUrl: render(img, MAX_EDGE, 0.9), preview: render(img, PREVIEW_EDGE, 0.82), thumb: render(img, THUMB_EDGE, 0.75), width: img.naturalWidth, height: img.naturalHeight }
     result.value = ''
   } catch (e) { ElMessage.error(e.message) } finally { URL.revokeObjectURL(url) }
 }
@@ -120,7 +121,7 @@ async function run() {
     if (!response.ok) throw Error(data.error || '反推失败')
     result.value = data.prompt
     resultMeta.value = metaOf(options)
-    remember({ id: crypto.randomUUID(), created: Date.now(), prompt: data.prompt, thumb: image.value.thumb, name: image.value.name, ...options })
+    remember({ id: crypto.randomUUID(), created: Date.now(), prompt: data.prompt, thumb: image.value.thumb, preview: image.value.preview, name: image.value.name, ...(form.extra.trim() ? { extra: form.extra.trim() } : {}), ...options })
   } catch (e) { if (e.name !== 'AbortError') ElMessage.error(e.message) } finally { running.value = false; abort = null }
 }
 const stop = () => abort?.abort()
@@ -136,24 +137,41 @@ function toImageStudio(text) {
 
 // ───── 历史 ─────
 const history = ref(Array.isArray(read(HISTORY_KEY, [])) ? read(HISTORY_KEY, []) : [])
+const preview = ref(null)
+const fullscreen = ref(false)
+watch(preview, value => { if (!value) fullscreen.value = false })
+const previewSrc = item => item?.preview || item?.thumb || ''
 function persist() {
-  // 浏览器存储满了就丢掉最老的几条再试
+  // 浏览器存储满了先剥离最老记录的大图缓存保留缩略图，再不行才丢掉最老的几条
   let items = history.value
+  if (write(HISTORY_KEY, items)) return
+  items = items.map(item => ({ ...item }))
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (!items[i].preview) continue
+    delete items[i].preview
+    if (write(HISTORY_KEY, items)) { history.value = items; return }
+  }
   while (items.length && !write(HISTORY_KEY, items)) items = items.slice(0, -5)
   history.value = items
 }
 function remember(item) { history.value = [item, ...history.value].slice(0, MAX_HISTORY); persist() }
+function openPreview(item) { preview.value = item }
 function restore(item) {
   result.value = item.prompt
   resultMeta.value = metaOf(item)
+  preview.value = null
   // 宽屏时右栏自己滚动，窄屏时是整页（主区域）滚动；两种情况都回到结果区
   stage.value?.scrollTo({ top: 0, behavior: 'smooth' })
   stage.value?.closest('main')?.scrollTo({ top: 0, behavior: 'smooth' })
 }
-function removeItem(item) { history.value = history.value.filter(i => i.id !== item.id); persist() }
+function removeItem(item) {
+  if (preview.value?.id === item.id) preview.value = null
+  history.value = history.value.filter(i => i.id !== item.id)
+  persist()
+}
 async function clearHistory() {
   try { await ElMessageBox.confirm('清空这台设备上的反推记录？', '清空记录', { confirmButtonText: '清空', cancelButtonText: '取消' }) } catch { return }
-  history.value = []; persist()
+  preview.value = null; history.value = []; persist()
 }
 
 async function applyDroppedImage() {
@@ -299,7 +317,7 @@ onBeforeUnmount(() => { window.removeEventListener('paste', onPaste); window.rem
           </div>
           <div class="reverse-history">
             <article v-for="item in history" :key="item.id" class="reverse-item">
-              <button type="button" class="reverse-item-main" :aria-label="`查看这次反推：${item.prompt.slice(0, 30)}`" @click="restore(item)">
+              <button type="button" class="reverse-item-main" :aria-label="`预览这次反推：${item.prompt.slice(0, 30)}`" @click="openPreview(item)">
                 <img :src="item.thumb" :alt="item.name" loading="lazy" />
                 <span class="reverse-item-text">
                   <span class="reverse-item-prompt">{{ item.prompt }}</span>
@@ -315,5 +333,43 @@ onBeforeUnmount(() => { window.removeEventListener('paste', onPaste); window.rem
         </template>
       </section>
     </div>
+
+    <AppDialog :model-value="!!preview" :title="preview ? (preview.name || '反推详情') : ''" :description="preview ? `${formatTime(preview.created)} · ${metaOf(preview)}` : ''" :width="760" :close-on-press-escape="!fullscreen" class="studio-sheet" @update:model-value="preview = null">
+      <template v-if="preview">
+        <div v-if="previewSrc(preview)" class="studio-preview">
+          <img :src="previewSrc(preview)" :alt="preview.name || '反推图片'" title="点击全屏查看" @click="fullscreen = true" />
+          <span v-if="!preview.preview" class="studio-preview-note">旧记录仅保留 160px 缩略图</span>
+          <el-tooltip content="全屏查看" placement="left" popper-class="studio-tip">
+            <button type="button" class="studio-preview-full" aria-label="全屏查看图片" @click="fullscreen = true">
+              <IconMaximize :size="16" aria-hidden="true" />
+            </button>
+          </el-tooltip>
+        </div>
+        <dl class="studio-detail">
+          <dt>反推提示词</dt><dd>{{ preview.prompt }}</dd>
+          <template v-if="preview.extra"><dt>补充要求</dt><dd>{{ preview.extra }}</dd></template>
+        </dl>
+      </template>
+      <template #footer>
+        <div v-if="preview" class="studio-actions">
+          <el-button class="studio-tint is-solid" @click="toImageStudio(preview.prompt)"><IconSparkles :size="16" aria-hidden="true" />去生成图片</el-button>
+          <el-button class="studio-tint" @click="restore(preview)"><IconRefresh :size="16" aria-hidden="true" />填入结果区</el-button>
+          <el-button class="studio-tint" @click="copy(preview.prompt)"><IconCopy :size="16" aria-hidden="true" />复制提示词</el-button>
+          <el-tooltip content="删除" placement="top" popper-class="studio-tip">
+            <el-button class="studio-tint is-danger is-icon studio-actions-end" aria-label="删除这条记录" @click="removeItem(preview)"><IconTrash :size="16" aria-hidden="true" /></el-button>
+          </el-tooltip>
+        </div>
+      </template>
+    </AppDialog>
+
+    <ElImageViewer
+      v-if="fullscreen && preview && previewSrc(preview)"
+      :url-list="[previewSrc(preview)]"
+      :scale="preview.preview ? 1 : 3"
+      :z-index="4000"
+      hide-on-click-modal
+      teleported
+      @close="fullscreen = false"
+    />
   </section>
 </template>

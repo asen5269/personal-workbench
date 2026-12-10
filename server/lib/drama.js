@@ -1,17 +1,16 @@
 // 剧本工坊（深度融合漫剧老李 V8.2.0-SLIM：前置锁 + 导演画风卡 + 四格无脸角色板 / C++场景 / 《素材接线单》 + 七段式投喂稿 + 本地机检与离线HTML分镜看板 + 无限画布联动）
 import { randomUUID } from 'node:crypto'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs'
-import { join } from 'node:path'
-import { tmpdir, homedir } from 'node:os'
 import { badRequest, httpError } from './http-error.js'
 import { cleanConfig, upstreamError } from './rewrite.js'
 import { cleanCanvas } from './canvas.js'
-import { DIRECTOR_CARDS, DEFAULT_LOCKS, normalizeLocks, findDirectorCard } from './drama-presets.js'
+import {
+  DIRECTOR_CARDS, DEFAULT_LOCKS, VISUAL_BASE_TYPES,
+  normalizeLocks, findDirectorCard, recommendDirectorCards, buildStylePreviewPrompt,
+} from './drama-presets.js'
 import { combatGuide } from './drama-combat.js'
-
-const execFileAsync = promisify(execFile)
+import { validateEpisodeScript, checkAssetBlocks, checkFeedGate, diffScriptFeed, checkPrevis, autofixFeedText } from './drama-qc.js'
+import { buildBoardHtml } from './drama-board.js'
+import { sanitizeDramaImagePrompt } from '../../src/utils/drama-prompt.js'
 
 const str = (v, max = 4000) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 const int = (v, fallback = 0) => {
@@ -187,6 +186,31 @@ function initSchema(db) {
       FOREIGN KEY (episode_id) REFERENCES drama_episodes(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS drama_style_cards (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      base TEXT NOT NULL DEFAULT '真人实拍质感',
+      phrase TEXT NOT NULL DEFAULT '',
+      era_hint TEXT NOT NULL DEFAULT '',
+      art_direction TEXT NOT NULL DEFAULT '',
+      lighting TEXT NOT NULL DEFAULT '',
+      palette TEXT NOT NULL DEFAULT '',
+      camera_rules TEXT NOT NULL DEFAULT '',
+      fixed_rules TEXT NOT NULL DEFAULT '',
+      pitfall TEXT NOT NULL DEFAULT '',
+      fight INTEGER NOT NULL DEFAULT 1,
+      vfx INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS drama_style_previews (
+      card_id TEXT PRIMARY KEY,
+      image_url TEXT NOT NULL DEFAULT '',
+      prompt TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_drama_episodes_proj ON drama_episodes(project_id, ep_no);
     CREATE INDEX IF NOT EXISTS idx_drama_assets_proj ON drama_assets(project_id, kind, sort_order);
     CREATE INDEX IF NOT EXISTS idx_drama_shots_ep ON drama_shots(episode_id, sort_order);
@@ -203,6 +227,19 @@ function initSchema(db) {
   ensureColumn(db, 'drama_episodes', 'sheet_json', "TEXT NOT NULL DEFAULT '[]'")
   // 资产首次出现在哪一集：AI 从某集剧本里提取、或在某集里手动新增时记下
   ensureColumn(db, 'drama_assets', 'first_episode_id', "TEXT NOT NULL DEFAULT ''")
+
+  // 清洗历史版本写入的工程设定词，避免直接混入生图提示词
+  const assetRows = db.prepare("SELECT id, image_prompt FROM drama_assets WHERE image_prompt != ''").all()
+  if (assetRows.length) {
+    const updPrompt = db.prepare('UPDATE drama_assets SET image_prompt = ? WHERE id = ?')
+    const txClean = db.transaction(() => {
+      for (const row of assetRows) {
+        const cleaned = sanitizeDramaImagePrompt(row.image_prompt)
+        if (cleaned && cleaned !== row.image_prompt) updPrompt.run(cleaned, row.id)
+      }
+    })
+    txClean()
+  }
 }
 
 async function readSseContent(res, resetIdle) {
@@ -450,10 +487,16 @@ export function buildAssetBlocksMd({ project, assets }) {
     const kindLabel = a.kind === 'character'
       ? `角色${lk.charLayout === '3:2八格拼版' ? '八格拼版' : '四格纯图板'}`
       : a.kind === 'scene'
-        ? (lk.sceneScheme === '双图方案C+' ? '场景五宫格' : '实景等轴测站位图 · 方案 C++')
+        ? (lk.sceneScheme === '双图方案C+' ? '场景五宫格' : '实景等轴测站位图 · 二合一方案 C++')
         : '道具设定图'
     lines.push(`#### 图${no} · ${a.name}（${kindLabel}）`)
     lines.push('')
+    if (a.kind === 'scene' && lk.sceneScheme === '双图方案C+') {
+      lines.push(`**场景定位：** ${a.name}（左 2/3 高角全景 + 右 1/3 四向无人空镜）`)
+      lines.push('**五宫格内容分配：** 模式A 单场景鸟瞰+四向')
+      lines.push('**参考场景锁定模式：** 仅允许摄影机移动')
+      lines.push('')
+    }
     if (a.kind === 'character') {
       if (a.extra?.ageAnchor || a.extra?.bodyAnchor) {
         lines.push(`**角色锚点：** ${[a.extra.ageAnchor, a.extra.bodyAnchor].filter(Boolean).join(' · ')}`)
@@ -484,13 +527,13 @@ export function buildAssetBlocksMd({ project, assets }) {
   return lines.join('\n')
 }
 
-export function buildSynthesizedFeedMd({ project, episode, assets, shots }) {
+export function buildSynthesizedFeedMd({ project, episode, assets, shots, customCards = [] }) {
   if (episode.feed_md && episode.feed_md.trim() && episode.feed_md.includes('【时间轴分镜】')) {
     return episode.feed_md.trim()
   }
   const lk = project.locks || DEFAULT_LOCKS
   const sb = project.style_bible || defaultStyleBible()
-  const card = findDirectorCard(lk.directorCardId)
+  const card = findDirectorCard(lk.directorCardId, customCards)
   const assetById = new Map(assets.map(a => [a.id, a]))
   const segLimit = lk.videoModel === '2.0' ? 15 : 28
   const segments = []
@@ -568,11 +611,11 @@ export function buildSynthesizedFeedMd({ project, episode, assets, shots }) {
   return lines.join('\n')
 }
 
-export function buildMarkdownBundle({ project, episode, assets, shots }) {
+export function buildMarkdownBundle({ project, episode, assets, shots, customCards = [] }) {
   const ep = epTag(episode.ep_no)
   const lk = project.locks || DEFAULT_LOCKS
   const sb = project.style_bible || defaultStyleBible()
-  const card = findDirectorCard(lk.directorCardId)
+  const card = findDirectorCard(lk.directorCardId, customCards)
   const assetById = new Map(assets.map(a => [a.id, a]))
 
   const scriptMd = episode.script_md?.trim()
@@ -580,7 +623,7 @@ export function buildMarkdownBundle({ project, episode, assets, shots }) {
     : `# ${ep} ${episode.title || project.title}\n\n（暂无剧本内容）`
 
   const assetsDoc = buildAssetBlocksMd({ project, assets })
-  const feedDoc = buildSynthesizedFeedMd({ project, episode, assets, shots })
+  const feedDoc = buildSynthesizedFeedMd({ project, episode, assets, shots, customCards })
 
   const storyboardMd = [
     `# ${ep} 分镜`,
@@ -748,7 +791,6 @@ function buildCanvasPayload({ project, episode, assets, shots }) {
     const ref = extractImageRef(asset.image_url)
     const assetNo = String(asset.extra?.assetNo || '').trim()
     if (assetNo) assetByNo.set(assetNo, { nodeId, assetNo, hasImage: Boolean(ref) })
-    const labelPrefix = asset.kind === 'character' ? '【角色四格板】' : asset.kind === 'scene' ? '【场景站位图】' : '【道具图】'
     nodes.push({
       id: nodeId,
       type: 'image',
@@ -756,7 +798,7 @@ function buildCanvasPayload({ project, episode, assets, shots }) {
       width: 320,
       data: {
         label: `${assetNo ? `${assetNo} ` : ''}${asset.name || ''}`.trim(),
-        prompt: `${labelPrefix}${assetNo} ${asset.name}\n${asset.image_prompt || asset.appearance || ''}`.trim(),
+        prompt: sanitizeDramaImagePrompt(asset.image_prompt || asset.appearance || ''),
         ratio: asset.kind === 'character' && project.locks?.charLayout === '3:2八格拼版' ? '3:2' : '16:9',
         tier: '1k',
         n: 1,
@@ -882,33 +924,7 @@ function buildCanvasPayload({ project, episode, assets, shots }) {
   })
 }
 
-function getLaoliScriptsDir() {
-  const dir = join(homedir(), '.gemini', 'config', 'skills')
-  const director = join(dir, 'short-drama-director', 'scripts')
-  const feed = join(dir, 'sd-feed-engine', 'scripts')
-  const script = join(dir, 'sd-script-engine', 'scripts')
-  const storyboard = join(dir, 'sd-storyboard-engine', 'scripts')
-  return {
-    available: existsSync(join(director, 'build_board_lite.py')) && existsSync(join(feed, 'gate_check.py')),
-    director,
-    feed,
-    script,
-    storyboard,
-  }
-}
-
-/** 在临时目录里跑一个老李 Python 脚本；脚本缺失时返回 skipped。 */
-async function runLaoliPy(cwd, script, args) {
-  if (!existsSync(script)) return { ok: true, skipped: true, output: '本机未安装该检查脚本' }
-  try {
-    const { stdout, stderr } = await execFileAsync('python3', [script, ...args], { cwd, timeout: 15000 })
-    return { ok: true, output: (stdout || stderr || '').trim() }
-  } catch (err) {
-    return { ok: false, output: ((err.stdout || '') + '\n' + (err.stderr || err.message || '')).trim() }
-  }
-}
-
-/** 按目标时长挑 validate_episode 的档位：≤90 秒漫剧档，≥150 秒长档，其余标准档。 */
+/** 按目标时长挑剧本检查的档位：≤90 秒漫剧档，≥150 秒长档，其余标准档。 */
 export function episodeProfile(targetSeconds) {
   const t = Number(targetSeconds) || 0
   if (!t) return 'auto'
@@ -942,14 +958,131 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
     return ep
   }
 
-  // ---------- 0. 漫剧老李规则预设 ----------
-  app.get('/api/drama/presets', () => {
-    const scripts = getLaoliScriptsDir()
-    return {
-      directorCards: DIRECTOR_CARDS,
-      defaultLocks: DEFAULT_LOCKS,
-      laoliEngineReady: scripts.available,
+  const previewMap = () => {
+    const map = new Map()
+    for (const row of db.prepare('SELECT card_id, image_url, prompt FROM drama_style_previews').all()) {
+      map.set(row.card_id, { imageUrl: row.image_url || '', prompt: row.prompt || '' })
     }
+    return map
+  }
+  const attachPreview = (card, previews) => {
+    const saved = previews.get(card.id)
+    const defaultPreviewPrompt = card.defaultPreviewPrompt || buildStylePreviewPrompt(card)
+    return {
+      ...card,
+      defaultPreviewPrompt,
+      previewPrompt: (saved?.prompt || '').trim() || card.previewPrompt || defaultPreviewPrompt,
+      previewImageUrl: saved?.imageUrl || card.previewImageUrl || '',
+    }
+  }
+
+  const listCustomCards = (previews = previewMap()) => db.prepare('SELECT * FROM drama_style_cards ORDER BY updated_at DESC').all().map(r => attachPreview({
+    id: r.id,
+    name: r.name,
+    base: VISUAL_BASE_TYPES.includes(r.base) ? r.base : '真人实拍质感',
+    group: '我的自定义',
+    readiness: 'A',
+    fight: Number(r.fight ?? 1),
+    vfx: Number(r.vfx ?? 1),
+    nativeGenre: '自定义风格',
+    pitfall: r.pitfall || '',
+    phrase: r.phrase || '',
+    eraHint: r.era_hint || '',
+    artDirection: r.art_direction || '',
+    lighting: r.lighting || '',
+    palette: r.palette || '',
+    cameraRules: r.camera_rules || '',
+    fixedRules: r.fixed_rules || '',
+    isCustom: true,
+  }, previews))
+  const listAllCards = () => {
+    const previews = previewMap()
+    return [
+      ...listCustomCards(previews),
+      ...DIRECTOR_CARDS.map(c => attachPreview(c, previews)),
+    ]
+  }
+  const resolveCard = id => findDirectorCard(id, listCustomCards())
+
+  // ---------- 0. 导演风格与前置锁预设 + 题材推荐 + 自定义风格卡 + 全局样张 ----------
+  app.get('/api/drama/presets', () => {
+    const previews = previewMap()
+    const customCards = listCustomCards(previews)
+    return {
+      directorCards: [...customCards, ...DIRECTOR_CARDS.map(c => attachPreview(c, previews))],
+      customCards,
+      defaultLocks: DEFAULT_LOCKS,
+      laoliEngineReady: true,
+    }
+  })
+
+  app.post('/api/drama/styles/recommend', req => {
+    const body = req.body || {}
+    const query = str(body.query, 500)
+    const visualBase = VISUAL_BASE_TYPES.includes(body.visual_base) ? body.visual_base : ''
+    const top = Math.max(1, Math.min(20, int(body.top, 6)))
+    return recommendDirectorCards(query, { visualBase, top, cards: listAllCards() })
+  })
+
+  app.post('/api/drama/styles', req => {
+    const body = req.body || {}
+    const name = str(body.name, 80)
+    if (!name) throw badRequest('请填写风格卡名称')
+    const base = VISUAL_BASE_TYPES.includes(body.base) ? body.base : '真人实拍质感'
+    const phrase = str(body.phrase, 400) || str(body.artDirection, 300) || name
+    const id = str(body.id, 64) || `custom-${randomUUID().slice(0, 8)}`
+    const now = Date.now()
+    const fight = Math.max(0, Math.min(3, int(body.fight, 1)))
+    const vfx = Math.max(0, Math.min(3, int(body.vfx, 1)))
+    db.prepare(`
+      INSERT INTO drama_style_cards (id, name, base, phrase, era_hint, art_direction, lighting, palette, camera_rules, fixed_rules, pitfall, fight, vfx, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name=excluded.name, base=excluded.base, phrase=excluded.phrase,
+        era_hint=excluded.era_hint, art_direction=excluded.art_direction,
+        lighting=excluded.lighting, palette=excluded.palette,
+        camera_rules=excluded.camera_rules, fixed_rules=excluded.fixed_rules,
+        pitfall=excluded.pitfall, fight=excluded.fight, vfx=excluded.vfx, updated_at=excluded.updated_at
+    `).run(
+      id, name, base, phrase,
+      str(body.eraHint, 500), str(body.artDirection, 1000),
+      str(body.lighting, 800), str(body.palette, 600),
+      str(body.cameraRules, 800), str(body.fixedRules, 800),
+      str(body.pitfall, 300), fight, vfx, now, now,
+    )
+    return listCustomCards().find(c => c.id === id)
+  })
+
+  app.put('/api/drama/styles/:styleId/preview', req => {
+    const styleId = str(req.params.styleId, 64)
+    if (!styleId) throw badRequest('缺少风格卡编号')
+    const card = listAllCards().find(c => c.id === styleId)
+    if (!card) throw httpError(404, '风格卡不存在')
+    const body = req.body || {}
+    const imageUrl = str(body.image_url, 500)
+    const prompt = str(body.prompt, 3000) || card.previewPrompt || card.defaultPreviewPrompt
+    const now = Date.now()
+    db.prepare(`
+      INSERT INTO drama_style_previews (card_id, image_url, prompt, updated_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(card_id) DO UPDATE SET
+        image_url=excluded.image_url,
+        prompt=excluded.prompt,
+        updated_at=excluded.updated_at
+    `).run(styleId, imageUrl, prompt, now)
+    return {
+      cardId: styleId,
+      previewImageUrl: imageUrl,
+      previewPrompt: prompt,
+      defaultPreviewPrompt: card.defaultPreviewPrompt || buildStylePreviewPrompt(card),
+      updatedAt: now,
+    }
+  })
+
+  app.delete('/api/drama/styles/:styleId', req => {
+    db.prepare('DELETE FROM drama_style_cards WHERE id = ?').run(req.params.styleId)
+    db.prepare('DELETE FROM drama_style_previews WHERE card_id = ?').run(req.params.styleId)
+    return { ok: true }
   })
 
   // ---------- 1. 项目 CRUD ----------
@@ -981,7 +1114,7 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
           .filter(c => c.content)
       : []
     const locks = normalizeLocks(body.locks)
-    const card = findDirectorCard(locks.directorCardId)
+    const card = resolveCard(locks.directorCardId)
     const aspectRatio = pick(body.aspect_ratio, VALID_ASPECTS, '16:9')
     const visualForm = pick(body.visual_form, VALID_FORMS,
       locks.visualBase === '2D手绘动画' ? '二维动态漫' : locks.visualBase === '真人实拍质感' ? '实拍写实' : locks.visualBase === '水墨二维' ? '水墨笔触' : '风格化三维')
@@ -1477,7 +1610,7 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
     const config = cleanConfig(req.body?.config)
     const project = requireProject(req.params.id)
     const locks = req.body?.locks ? normalizeLocks(req.body.locks) : project.locks
-    const card = findDirectorCard(locks.directorCardId)
+    const card = resolveCard(locks.directorCardId)
     const visualForm = pick(req.body?.visual_form, VALID_FORMS, project.visual_form)
     const aspectRatio = pick(req.body?.aspect_ratio, VALID_ASPECTS, project.aspect_ratio)
     const promptLanguage = pick(req.body?.prompt_language, VALID_LANGS, project.prompt_language)
@@ -1550,7 +1683,7 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
     const isIncremental = existing.some(a => Boolean(a.image_prompt)) && !req.body?.rebuild
     const sb = project.style_bible || defaultStyleBible()
     const lk = project.locks || DEFAULT_LOCKS
-    const card = findDirectorCard(lk.directorCardId)
+    const card = resolveCard(lk.directorCardId)
     const langDesc = project.prompt_language === 'en' ? 'English' : '简体中文'
 
     const styleTextureBlock = {
@@ -1571,8 +1704,8 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
   ⑤ 图底横向细节条 + 英文负向词：写明「四格正下方另设一条横向细节条，左侧为一条水平灰色声纹波形图案，右侧渲染清晰英文图底音色速览标签：\`{voiceLabel}\`。除图底该行标签外全图零其他文字、零编号、零视角名。」文末另起一行写全套英文 \`negative prompt: fifth panel, extra panel, five-panel layout, different face, second recognizable face, mosaic, pixelated, headless, cropped shoes, cropped feet, holding prop, shallow depth of field, text labels, Chinese characters, watermark\`（再追加该角色专属反漂移排异词）。绝对禁止出现「主图」「马赛克」「headless」在正向正文里。`
 
     const sceneRule = lk.sceneScheme === '双图方案C+'
-      ? '【场景方案：双图方案 C+（16:9 五宫格，约 350~600 字）】必须写明「16:9 横屏，全图共 5 格，左 2/3 室内无剖面高角全景 + 右 1/3 纵向正面/背面/左侧/右侧四向无人空镜」，展开写出【场景定位】【场景画面描写与中文固定锚点】【五宫格内容分配】【参考场景锁定模式：仅允许摄影机移动】【光照与质感】及格内编号 1~5 降级条款与负向约束。'
-      : '【场景方案：二合一方案 C++（约 300~550 字，禁止缩写）】必须写明「16:9 横屏单幅 45° 正交等轴测实景空间站位图（二合一方案 C++：同时承担场景母版与初始站位参考），纯白无缝背景，完整保留四面通顶完整高墙与头顶完整天花板材质，无矮墙剖面，内部用纯色无五官圆头彩棋人偶标出人物初始位置」。紧接着分点展开：①【四面墙/边界空间坐标锚点】（北/南/东/西各墙体结构、门窗家具陈设与材质）；②【彩棋站位替换坐标】（逐人写出位置、朝向与高饱和纯色人偶颜色）；③【材质与有源光影】；文末另起一行附完整【负向约束】。'
+      ? '【场景方案：双图方案 C+（16:9 五宫格，约 350~600 字）】image_prompt 必须只写给生图模型看的纯画面语言：以「16:9 横屏，全图共 5 格，左 2/3 无剖面高角全景 + 右 1/3 纵向正面/背面/左侧/右侧四向无人空镜，纯无人空镜」开头，用自然段落写清时代与空间陈设细节、五格各自视角构图、统一画风与有源光影、格内极小编号 1~5 与纯净无人物无水印要求。严禁在 image_prompt 正文写入「双图方案」「C+」「场景定位」「五宫格内容分配」「参考场景锁定模式」「中文固定锚点」「降级条款」等工程设定词。'
+      : '【场景方案：二合一方案 C++（约 300~550 字，禁止缩写）】image_prompt 必须只写给生图模型看的纯画面语言：以「16:9 横屏单幅 45° 正交等轴测实景空间图，纯白无缝背景，完整保留四面通顶高墙与头顶天花板材质（若为室外露天场景则按自然地形边界与天光呈现，不硬造房屋墙顶），无矮墙剖面，内部用纯色无五官圆头人偶标出人物初始位置」开头；随后用自然段展开：① 空间布局（各方向墙体/地形边界、门窗家具陈设与材质）；② 人物初始站位（逐人写出位置、朝向与高饱和纯色人偶颜色）；③ 材质与有源光影；文末另起一行以「禁止：」收口负向画面要素。严禁在 image_prompt 正文写入「二合一方案」「C++」「同时承担场景母版与初始站位参考」「坐标锚点」「替换坐标」「负向约束」等工程设定词或括号备注。'
 
     const incrementalHint = isIncremental
       ? `【增量模式】本项目已有以下全剧资产（请直接跳过、不要重复重写已有条目！）：\n${existing.map(a => `- @${a.extra?.assetNo || ''} [${a.kind}] ${a.name}`).join('\n')}\n只输出本集【全新出现】的核心角色/新场景/新道具；如均已被已有资产覆盖，可返回空数组 []。`
@@ -1588,7 +1721,7 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
 3. ${charRule}
    每个角色必须提供：ageAnchor（如17~18岁）、bodyAnchor（如173cm·180斤，6.5头身）、identityTriplet（身份外观三件套）、antiDrift（反漂移清单）、voice_desc（2~4句英文 Voice Description，不进图）、voiceLabel（≤8词英文音色速览标签）、lock_phrase（跨镜连戏锁定词）、image_prompt（${langDesc} 编写，完整展开上述5段，约450~850字）。
 4. ${sceneRule}
-5. 每个关键道具（约 180~300 字）：写明「16:9 横屏纯净单体静物 道具设定图，纯浅灰中性哑光无缝背景，45° 轻微俯拍将唯一物体完整居中展示，禁止拆分四宫格，绝对禁止出现人物、人手或手持展示」，分点写【外观与材质】【质感与棚拍布光】【负向约束】。
+5. 每个关键道具（约 180~300 字）：image_prompt 只写纯画面语言，写明「16:9 横屏纯净单体静物图，纯浅灰中性哑光无缝背景，45° 轻微俯拍将唯一物体完整居中展示，禁止拆分四宫格，绝对禁止出现人物、人手或手持展示」，依次描述外观尺寸与材质、棚拍布光质感，文末以「禁止：」写明负向要素（不写入「道具设定图」「【外观与材质】」「【负向约束】」等工程设定词）。
 6. 只返回一个 JSON 对象：
 {
   "characters": [
@@ -1672,7 +1805,7 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
           outfit_or_layout: str(item.outfit_or_layout, 2000),
           lock_phrase: str(item.lock_phrase, 400),
           voice_desc: str(item.voice_desc, 500),
-          image_prompt: str(item.image_prompt, 8000),
+          image_prompt: sanitizeDramaImagePrompt(str(item.image_prompt, 8000)),
           image_url: prev?.image_url || '',
           extra_json: JSON.stringify(extra),
           sort_order: baseNo + nextRows.length,
@@ -1715,7 +1848,7 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
     const assets = listAssets(project.id)
     const sb = project.style_bible || defaultStyleBible()
     const lk = project.locks || DEFAULT_LOCKS
-    const card = findDirectorCard(lk.directorCardId)
+    const card = resolveCard(lk.directorCardId)
     const langDesc = project.prompt_language === 'en' ? 'English' : '简体中文'
     const instruction = str(req.body?.instruction, 1000)
     const combat = combatGuide(lk.combatTier)
@@ -1825,7 +1958,7 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
 
     const lk = project.locks || DEFAULT_LOCKS
     const sb = project.style_bible || defaultStyleBible()
-    const card = findDirectorCard(lk.directorCardId)
+    const card = resolveCard(lk.directorCardId)
     const cap = lk.videoModel === '2.0' ? 15 : 30
     const segs = groupShotsIntoSegments(shots, cap)
     const assetById = new Map(assets.map(a => [a.id, a]))
@@ -1898,7 +2031,7 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
 
     const lk = project.locks || DEFAULT_LOCKS
     const sb = project.style_bible || defaultStyleBible()
-    const card = findDirectorCard(lk.directorCardId)
+    const card = resolveCard(lk.directorCardId)
     const segRange = lk.videoModel === '2.0' ? '12~15s（上限15s）' : '25~30s（上限30s）'
     const combat = combatGuide(lk.combatTier)
     const combatBlock = combat ? `\n\n${combat}` : ''
@@ -1945,168 +2078,95 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
     return getEpisode(project.id, ep.id)
   })
 
-  // ---------- 9. 漫剧老李本地机检 + 离线 HTML 分镜看板 ----------
-  app.post('/api/drama/projects/:id/episodes/:epId/check', async req => {
+  // ---------- 9. 内置本地机检 + 一键修正 + 离线 HTML 分镜看板 ----------
+  app.post('/api/drama/projects/:id/episodes/:epId/check', req => {
     const project = requireProject(req.params.id)
     const ep = requireEpisode(project.id, req.params.epId)
     const assets = listAssets(project.id)
     const shots = listShots(ep.id)
-    const scripts = getLaoliScriptsDir()
-    if (!scripts.available) {
-      return {
-        available: false,
-        assetCheck: '未检测到本机 ~/.gemini/config/skills/short-drama-director 脚本',
-        feedCheck: '',
-        checks: [],
-        passed: true,
-      }
+    const bundle = buildMarkdownBundle({ project, episode: ep, assets, shots, customCards: listCustomCards() })
+    const skip = output => ({ ok: true, skipped: true, output })
+
+    const lk = project.locks || DEFAULT_LOCKS
+    const assetRes = assets.length
+      ? checkAssetBlocks(bundle['资产提示词与接线单.md'], { minBlocks: 1 })
+      : skip('暂无资产')
+    const feedRes = shots.length || ep.feed_md
+      ? checkFeedGate(bundle['完整交付主档.md'], {
+          model: lk.videoModel,
+          assetCount: Math.max(assets.length, 1),
+          aspect: project.aspect_ratio,
+          mode: 'M1',
+        })
+      : skip('暂无分镜或投喂稿')
+
+    // 分集剧本检查：断章卡点、情绪流变、开场钩子、台词量等；带上一集剧本做跨集比对
+    const scriptMd = String(ep.script_md || '').trim()
+    let scriptRes = skip('还没有剧本')
+    if (scriptMd) {
+      const prev = db.prepare('SELECT script_md FROM drama_episodes WHERE project_id = ? AND ep_no < ? AND script_md <> \'\' ORDER BY ep_no DESC LIMIT 1').get(project.id, ep.ep_no)
+      scriptRes = validateEpisodeScript(scriptMd, {
+        prevTexts: prev?.script_md ? [prev.script_md] : [],
+        format: episodeProfile(ep.target_seconds),
+      })
     }
 
-    const dir = mkdtempSync(join(tmpdir(), 'drama-check-'))
-    try {
-      const bundle = buildMarkdownBundle({ project, episode: ep, assets, shots })
-      const assetPath = join(dir, '02_资产提示词与接线单.md')
-      const feedPath = join(dir, '05_完整交付主档.md')
-      writeFileSync(assetPath, bundle['资产提示词与接线单.md'], 'utf8')
-      writeFileSync(feedPath, bundle['完整交付主档.md'], 'utf8')
-      const skip = output => ({ ok: true, skipped: true, output })
+    // 台词对照：剧本里的台词不能在投喂稿里凭空消失
+    const names = assets.filter(a => a.kind === 'character').map(a => String(a.name || '').trim())
+      .filter(n => n && !/[\\^$.|?*+()[\]{}]/.test(n))
+    const feedMd = String(ep.feed_md || '').trim()
+    let dialogueRes = skip('剧本和投喂稿都齐了才能对照')
+    if (scriptMd && feedMd) {
+      dialogueRes = names.length
+        ? diffScriptFeed(scriptMd, feedMd, names)
+        : skip('还没有角色，无法识别台词归属')
+    }
 
-      const lk = project.locks || DEFAULT_LOCKS
-      const assetRes = assets.length ? await runLaoliPy(dir, join(scripts.director, 'check_asset_blocks.py'), [assetPath]) : skip('暂无资产')
-      const feedRes = shots.length || ep.feed_md
-        ? await runLaoliPy(dir, join(scripts.feed, 'gate_check.py'), [feedPath, '--model', lk.videoModel, '--aspect', project.aspect_ratio, '--mode', 'M1'])
-        : skip('暂无分镜或投喂稿')
+    // P4.5 预演故事板检查
+    const previsMd = String(ep.previs_md || '').trim()
+    const previsRes = previsMd
+      ? checkPrevis(previsMd, { expectedSegments: countFeedSegments(feedMd), feedText: feedMd })
+      : skip('还没有预演故事板')
 
-      // 分集剧本检查：断章卡点、情绪流变、开场钩子、台词量等；带上一集剧本做跨集比对
-      let scriptRes = skip('还没有剧本')
-      const scriptMd = String(ep.script_md || '').trim()
-      if (scriptMd) {
-        const scriptPath = join(dir, `${epTag(ep.ep_no)}_剧本.md`)
-        writeFileSync(scriptPath, scriptMd, 'utf8')
-        const args = [scriptPath, '--format', episodeProfile(ep.target_seconds)]
-        const prev = db.prepare('SELECT script_md FROM drama_episodes WHERE project_id = ? AND ep_no < ? AND script_md <> \'\' ORDER BY ep_no DESC LIMIT 1').get(project.id, ep.ep_no)
-        if (prev?.script_md) {
-          const prevPath = join(dir, '上一集_剧本.md')
-          writeFileSync(prevPath, prev.script_md, 'utf8')
-          args.push('--prev', prevPath)
-        }
-        scriptRes = await runLaoliPy(dir, join(scripts.script, 'validate_episode.py'), args)
-      }
-
-      // 台词对照：剧本里的台词不能在投喂稿里凭空消失
-      const names = assets.filter(a => a.kind === 'character').map(a => String(a.name || '').trim())
-        .filter(n => n && !/[\\^$.|?*+()[\]{}]/.test(n))
-      const feedMd = String(ep.feed_md || '').trim()
-      let dialogueRes = skip('剧本和投喂稿都齐了才能对照')
-      if (scriptMd && feedMd) {
-        if (!names.length) {
-          dialogueRes = skip('还没有角色，无法识别台词归属')
-        } else {
-          const scriptPath = join(dir, 'dialogue_剧本.md')
-          const onlyFeed = join(dir, 'dialogue_投喂稿.md')
-          writeFileSync(scriptPath, scriptMd, 'utf8')
-          writeFileSync(onlyFeed, feedMd, 'utf8')
-          dialogueRes = await runLaoliPy(dir, join(scripts.feed, 'script_feed_diff.py'), ['--script', scriptPath, '--feed', onlyFeed, '--names', names.join(',')])
-        }
-      }
-
-      // P4.5 预演故事板检查
-      let previsRes = skip('还没有预演故事板')
-      const previsMd = String(ep.previs_md || '').trim()
-      if (previsMd) {
-        const previsPath = join(dir, `${epTag(ep.ep_no)}-预演故事板.md`)
-        writeFileSync(previsPath, previsMd, 'utf8')
-        const args = [previsPath]
-        const segCount = countFeedSegments(feedMd)
-        if (segCount) args.push('--segments', String(segCount))
-        if (feedMd) {
-          const onlyFeed = join(dir, 'previs_投喂稿.md')
-          writeFileSync(onlyFeed, feedMd, 'utf8')
-          args.push('--feed', onlyFeed)
-        }
-        previsRes = await runLaoliPy(dir, join(scripts.storyboard, 'check_p45.py'), args)
-      }
-
-      const checks = [
-        { key: 'script', label: '分集剧本检查', script: 'validate_episode.py', ...scriptRes },
-        { key: 'asset', label: '资产描述检查', script: 'check_asset_blocks.py', ...assetRes },
-        { key: 'feed', label: `投喂闸门（Seedance ${lk.videoModel}）`, script: 'gate_check.py', ...feedRes },
-        { key: 'dialogue', label: '台词对照', script: 'script_feed_diff.py', ...dialogueRes },
-        { key: 'previs', label: 'P4.5 预演检查', script: 'check_p45.py', ...previsRes },
-      ]
-      return {
-        available: true,
-        passed: checks.every(c => c.ok),
-        assetCheck: assetRes.output,
-        feedCheck: feedRes.output,
-        checks,
-      }
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
+    const checks = [
+      { key: 'script', label: '分集剧本检查', script: 'builtin:episode', ...scriptRes },
+      { key: 'asset', label: '资产描述检查', script: 'builtin:assets', ...assetRes },
+      { key: 'feed', label: `投喂闸门（Seedance ${lk.videoModel}）`, script: 'builtin:feed', ...feedRes },
+      { key: 'dialogue', label: '台词对照', script: 'builtin:dialogue', ...dialogueRes },
+      { key: 'previs', label: 'P4.5 预演检查', script: 'builtin:previs', ...previsRes },
+    ]
+    return {
+      available: true,
+      passed: checks.every(c => c.ok),
+      assetCheck: assetRes.output,
+      feedCheck: feedRes.output,
+      checks,
     }
   })
 
   // 一键修正投喂稿：把段首段中的禁止项挪进【强制禁止项】、摆正画风/表演栏位置
-  app.post('/api/drama/projects/:id/episodes/:epId/feed/autofix', async req => {
+  app.post('/api/drama/projects/:id/episodes/:epId/feed/autofix', req => {
     const project = requireProject(req.params.id)
     const ep = requireEpisode(project.id, req.params.epId)
     const feedMd = String(ep.feed_md || '')
     if (!feedMd.trim()) throw badRequest('还没有投喂稿，先封装投喂稿')
-    const scripts = getLaoliScriptsDir()
-    const fixer = join(scripts.feed, 'autofix_feed.py')
-    if (!existsSync(fixer)) throw httpError(503, '本机未安装 autofix_feed.py，无法一键修正')
 
-    const dir = mkdtempSync(join(tmpdir(), 'drama-fix-'))
-    try {
-      const inPath = join(dir, '投喂稿.md')
-      const outPath = join(dir, '投喂稿_修正.md')
-      writeFileSync(inPath, feedMd, 'utf8')
-      const res = await runLaoliPy(dir, fixer, [inPath, '-o', outPath])
-      if (!res.ok || !existsSync(outPath)) throw httpError(500, `一键修正失败：${res.output.slice(0, 300)}`)
-      const fixed = readFileSync(outPath, 'utf8')
-      const changed = fixed !== feedMd
-      if (changed) {
-        const now = Date.now()
-        db.prepare('UPDATE drama_episodes SET feed_md=?, updated_at=? WHERE id=?').run(fixed, now, ep.id)
-        db.prepare('UPDATE drama_projects SET updated_at=? WHERE id=?').run(now, project.id)
-      }
-      return { changed, report: res.output, episode: getEpisode(project.id, ep.id) }
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
+    const { fixed, changed, report } = autofixFeedText(feedMd)
+    if (changed) {
+      const now = Date.now()
+      db.prepare('UPDATE drama_episodes SET feed_md=?, updated_at=? WHERE id=?').run(fixed, now, ep.id)
+      db.prepare('UPDATE drama_projects SET updated_at=? WHERE id=?').run(now, project.id)
     }
+    return { changed, report, episode: getEpisode(project.id, ep.id) }
   })
 
-  app.get('/api/drama/projects/:id/episodes/:epId/board', async (req, reply) => {
+  app.get('/api/drama/projects/:id/episodes/:epId/board', (req, reply) => {
     const project = requireProject(req.params.id)
     const ep = requireEpisode(project.id, req.params.epId)
     const assets = listAssets(project.id)
     const shots = listShots(ep.id)
-    const scripts = getLaoliScriptsDir()
-    const lk = project.locks || DEFAULT_LOCKS
-    const bundle = buildMarkdownBundle({ project, episode: ep, assets, shots })
-
-    let htmlContent = ''
-    if (scripts.available) {
-      const dir = mkdtempSync(join(tmpdir(), 'drama-board-'))
-      try {
-        writeFileSync(join(dir, '02_资产提示词与接线单.md'), bundle['资产提示词与接线单.md'], 'utf8')
-        writeFileSync(join(dir, '05_完整交付主档.md'), bundle['完整交付主档.md'], 'utf8')
-        const outHtml = join(dir, 'board.html')
-        await execFileAsync('python3', [
-          join(scripts.director, 'build_board_lite.py'),
-          '05_完整交付主档.md',
-          '--assets-from', '02_资产提示词与接线单.md',
-          '--model', lk.videoModel,
-          '--aspect', project.aspect_ratio,
-          '--out', outHtml,
-        ], { cwd: dir, timeout: 15000 })
-        htmlContent = readFileSync(outHtml, 'utf8')
-      } finally {
-        rmSync(dir, { recursive: true, force: true })
-      }
-    } else {
-      htmlContent = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>${project.title}</title><body><pre style="white-space:pre-wrap;font-family:monospace;padding:24px">${bundle['完整交付主档.md'].replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]))}</pre></body></html>`
-    }
+    const bundle = buildMarkdownBundle({ project, episode: ep, assets, shots, customCards: listCustomCards() })
+    const htmlContent = buildBoardHtml({ project, episode: ep, assets, shots, bundle })
 
     reply.header('Content-Type', 'text/html; charset=utf-8')
     if (req.query?.download === '1') {
@@ -2136,7 +2196,7 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
     const ep = requireEpisode(project.id, req.params.epId)
     const assets = listAssets(project.id)
     const shots = listShots(ep.id)
-    const files = buildMarkdownBundle({ project, episode: ep, assets, shots })
+    const files = buildMarkdownBundle({ project, episode: ep, assets, shots, customCards: listCustomCards() })
     if (req.query?.format === 'md') {
       reply.header('Content-Type', 'text/markdown; charset=utf-8')
       reply.header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`${project.title}-${epTag(ep.ep_no)}-完整交付.md`)}`)

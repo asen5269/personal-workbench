@@ -1,6 +1,7 @@
 // 剧本工坊生图工具：复用工作台 /api/images/generate 异步队列，支持把已生成角色/场景图转成参考图一起发送
 import { imageSize } from './image-size.js'
 import { imageModelCaps } from './image-models.js'
+import { sanitizeDramaImagePrompt } from './drama-prompt.js'
 
 async function urlToDataUrl(url) {
   if (!url) return null
@@ -22,7 +23,7 @@ async function urlToDataUrl(url) {
 }
 
 export async function generateDramaImage({ config, prompt, aspectRatio = '16:9', referenceUrls = [] }) {
-  const cleanPrompt = String(prompt || '').trim()
+  const cleanPrompt = sanitizeDramaImagePrompt(prompt)
   if (!cleanPrompt) throw new Error('请先填写生图提示词')
   const caps = imageModelCaps(config?.model)
   const targetRatio = caps.ratios.includes(aspectRatio) ? aspectRatio : (aspectRatio === '9:16' ? '2:3' : '3:2')

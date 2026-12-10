@@ -317,3 +317,50 @@ test('linked local asset references original path without copying and preserves 
   assert.equal(del.code, 200)
   assert.equal((await stat(originFile)).isFile(), true)
 })
+
+test('draft works created from rewrite can save title, description and tags without assets, and enforce assets on publish', async t => {
+  const { send, addAccount, list } = await setup(t)
+  const xhs = await addAccount('xiaohongshu')
+  const dy = await addAccount('douyin')
+
+  // 不带 draft 标记保存无素材图文/视频仍被拒绝
+  assert.equal((await send('POST', '/works', { kind: 'note', title: '无图笔记', assets: [] })).code, 400)
+  assert.equal((await send('POST', '/works', { kind: 'video', title: '无视频', assets: [] })).code, 400)
+
+  // 带 draft: true 可直接创建作品（自动带入标题、正文、标签）
+  const note = await send('POST', '/works', {
+    draft: true,
+    kind: 'note',
+    title: '加班吐槽笔记',
+    description: '正文内容\n\n第二段',
+    tags: ['打工人', '职场吐槽'],
+    assets: [],
+  })
+  assert.equal(note.code, 200)
+  assert.equal(note.data.title, '加班吐槽笔记')
+  assert.equal(note.data.description, '正文内容\n\n第二段')
+  assert.deepEqual(note.data.tags, ['打工人', '职场吐槽'])
+
+  const video = await send('POST', '/works', {
+    draft: true,
+    kind: 'video',
+    title: '口播脚本',
+    description: '口播正文内容',
+    tags: [],
+    assets: [],
+  })
+  assert.equal(video.code, 200)
+
+  const works = (await list()).works
+  assert.ok(works.some(w => w.id === note.data.id))
+  assert.ok(works.some(w => w.id === video.data.id))
+
+  // 未补齐图片/视频前禁止发起分发
+  const pubNote = await send('POST', '/works/' + note.data.id + '/publish', { accounts: [xhs.id] })
+  assert.equal(pubNote.code, 400)
+  assert.match(pubNote.data.error, /图片/)
+
+  const pubVideo = await send('POST', '/works/' + video.data.id + '/publish', { accounts: [dy.id] })
+  assert.equal(pubVideo.code, 400)
+  assert.match(pubVideo.data.error, /视频/)
+})

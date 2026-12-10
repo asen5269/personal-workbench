@@ -84,6 +84,7 @@
 /* 拖连线时，松手就能连上的卡片描一圈强调色 */
 .canvas-board .vue-flow__node.is-drop-target > .canvas-card { border-color: var(--color-accent); box-shadow: 0 0 0 3px var(--color-focus-halo), 0 10px 28px color-mix(in srgb, var(--color-ink) 12%, transparent); }
 .canvas-board .vue-flow__node.selected > .canvas-card { border-color: var(--color-accent); box-shadow: 0 0 0 3px var(--color-focus-halo), 0 10px 28px color-mix(in srgb, var(--color-ink) 12%, transparent); }
+.canvas-board .vue-flow__node.selected > .canvas-card.canvas-media-card { border-width: 0.5px; border-color: var(--color-accent); box-shadow: 0 10px 28px color-mix(in srgb, var(--color-ink) 12%, transparent); }
 .canvas-gen { height: auto; }
 .canvas-gen.is-running { border-color: var(--color-accent); }
 .canvas-board .vue-flow__resize-control.handle { width: 10px; height: 10px; border: 2px solid var(--color-accent); border-radius: 3px; background: var(--color-surface); }
@@ -99,6 +100,10 @@
 .canvas-head-title:hover { background: var(--color-sunken); color: var(--color-ink); }
 .canvas-head-input { flex: 1; min-width: 0; height: 22px; padding: 0 5px; margin: 0 -5px; border: 1px solid var(--color-accent-line) !important; border-radius: 6px; background: var(--color-surface) !important; box-shadow: 0 0 0 2px var(--color-focus-halo) !important; color: var(--color-ink); font: inherit; font-size: 12.5px; font-weight: 600; outline: none; }
 .canvas-head-status { margin-left: auto; flex-shrink: 0; padding: 2px 9px; border-radius: 999px; background: var(--color-accent-soft); color: var(--color-accent-strong); font-size: 11.5px; font-style: normal; font-weight: 500; }
+.canvas-head.canvas-head-floating { box-sizing: border-box; width: fit-content; height: 24px; padding: 0 2px; border: 0; border-radius: 0; background: transparent; backdrop-filter: none; box-shadow: none; cursor: grab; }
+.canvas-head.canvas-head-floating:active { cursor: grabbing; }
+.canvas-head.canvas-head-floating .canvas-head-input { flex: 0 1 auto; width: 180px; margin: 0; }
+.canvas-head.canvas-head-floating .canvas-head-status { margin-left: 2px; margin-right: 0; }
 
 /* 文本卡 */
 .canvas-text { min-height: 0; }
@@ -121,6 +126,9 @@
 .canvas-preview:has(+ .canvas-thumbs) { border-radius: 0; }
 .canvas-preview img, .canvas-preview video { display: block; width: 100%; height: auto; max-height: 520px; object-fit: contain; user-select: none; -webkit-user-drag: none; }
 .canvas-preview.is-empty { border-top: 1px dashed var(--color-line); background: color-mix(in oklab, var(--color-sunken) 70%, var(--color-surface)); }
+.canvas-media-card .canvas-preview { border-radius: 15px; }
+.canvas-media-card .canvas-preview:has(+ .canvas-thumbs) { border-radius: 15px 15px 0 0; }
+.canvas-media-card .canvas-preview.is-empty { border-top: 0; }
 .canvas-placeholder { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 12px; color: var(--color-faint); font-size: 12.5px; line-height: 1.6; text-align: center; }
 .canvas-preview:not(.is-empty) .canvas-placeholder { position: static; min-height: 120px; }
 .canvas-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: color-mix(in srgb, var(--color-surface) 78%, transparent); backdrop-filter: blur(6px); color: var(--color-ink-2); font-size: 13px; }
@@ -138,16 +146,16 @@
 .canvas-thumbs button.active { border-color: var(--color-accent); opacity: 1; }
 .canvas-thumbs img { display: block; width: 100%; height: 100%; object-fit: cover; }
 
-.canvas-form { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
-.canvas-form textarea { box-sizing: border-box; width: 100%; min-height: 84px; max-height: 220px; padding: 0; overflow-y: auto; border: 0 !important; border-radius: 0; background: transparent !important; box-shadow: none !important; color: inherit; font: inherit; font-size: 11.5px; line-height: 1.55; resize: none; outline: none; cursor: text; }
+.canvas-form { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
+.canvas-form textarea { box-sizing: border-box; width: 100%; min-height: 108px; max-height: 180px; padding: 0; overflow-y: auto; border: 0 !important; border-radius: 0; background: transparent !important; box-shadow: none !important; color: inherit; font: inherit; font-size: 13.5px; line-height: 1.65; resize: none; outline: none; cursor: text; }
 .canvas-form textarea:focus { border: 0 !important; background: transparent !important; box-shadow: none !important; }
 .canvas-form textarea::placeholder { color: var(--color-faint); }
 /* 提示词里输入 @ 弹出的选图列表：向上浮在输入框左上方，实色底不透出底层内容 */
 .canvas-prompt { position: relative; }
-.canvas-prompt-bar { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin: 0 0 8px; }
-.canvas-ref-dock { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; }
-.canvas-ref-item { position: relative; width: 40px; height: 40px; flex-shrink: 0; }
-.canvas-ref-thumb { position: relative; display: block; width: 100%; height: 100%; padding: 0; overflow: hidden; border: 1px solid var(--color-line-soft); border-radius: 10px; background: var(--color-sunken); cursor: pointer; transition: border-color var(--duration) var(--ease), transform var(--duration) var(--ease); }
+.canvas-prompt-bar { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin: 0 0 10px; }
+.canvas-ref-dock { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex: 1; min-width: 0; }
+.canvas-ref-item { position: relative; width: 48px; height: 48px; flex-shrink: 0; }
+.canvas-ref-thumb { position: relative; display: block; width: 100%; height: 100%; padding: 0; overflow: hidden; border: 1px solid var(--color-line-soft); border-radius: 12px; background: var(--color-sunken); cursor: pointer; transition: border-color var(--duration) var(--ease), transform var(--duration) var(--ease); }
 .canvas-ref-thumb:hover { border-color: var(--color-accent-line); transform: translateY(-1px); }
 .canvas-ref-thumb:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
 .canvas-ref-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; user-select: none; -webkit-user-drag: none; }
@@ -156,11 +164,11 @@
 .canvas-ref-remove { position: absolute; right: -4px; top: -4px; z-index: 2; display: grid; place-items: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%; background: var(--color-ink); color: var(--color-base); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--duration) var(--ease), background var(--duration) var(--ease); }
 .canvas-ref-item:hover .canvas-ref-remove, .canvas-ref-item:focus-within .canvas-ref-remove { opacity: 1; pointer-events: auto; }
 .canvas-ref-remove:hover { background: var(--color-danger); color: #fff; }
-.canvas-ref-add { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 1px dashed var(--color-line); border-radius: 10px; background: var(--color-sunken); color: var(--color-muted); cursor: pointer; flex-shrink: 0; transition: background var(--duration) var(--ease), color var(--duration) var(--ease), border-color var(--duration) var(--ease); }
+.canvas-ref-add { display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 1px dashed var(--color-line); border-radius: 12px; background: var(--color-sunken); color: var(--color-muted); cursor: pointer; flex-shrink: 0; transition: background var(--duration) var(--ease), color var(--duration) var(--ease), border-color var(--duration) var(--ease); }
 .canvas-ref-add:hover:not(:disabled) { border-color: var(--color-accent-line); background: var(--color-accent-softer); color: var(--color-accent-strong); }
 .canvas-ref-add:disabled { opacity: .6; cursor: progress; }
 .canvas-ref-add:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
-.canvas-prompt-expand { flex-shrink: 0; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--color-muted); cursor: pointer; transition: background var(--duration) var(--ease), color var(--duration) var(--ease); }
+.canvas-prompt-expand { flex-shrink: 0; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 9px; background: transparent; color: var(--color-muted); cursor: pointer; transition: background var(--duration) var(--ease), color var(--duration) var(--ease); }
 .canvas-prompt-expand:hover { background: var(--color-accent-soft); color: var(--color-accent-strong); }
 .canvas-prompt-expand:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
 .canvas-prompt-modal-input { box-sizing: border-box; width: 100%; min-height: 52vh; padding: 12px 14px; border: 1px solid var(--color-line); border-radius: var(--radius-control); background: var(--color-sunken); color: var(--color-ink); font: inherit; font-size: 14.5px; line-height: 1.7; resize: vertical; outline: none; }
@@ -169,22 +177,22 @@
 .canvas-prompt-modal-footer span { color: var(--color-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 /* TipTap 富文本提示词编辑器（内联 @ 图片标签） */
 .canvas-editor-shell { position: relative; }
-.canvas-editor-shell.is-empty::before { content: attr(data-placeholder); position: absolute; left: 0; top: 0; color: var(--color-faint); font-size: 11.5px; line-height: 1.75; pointer-events: none; }
+.canvas-editor-shell.is-empty::before { content: attr(data-placeholder); position: absolute; left: 0; top: 0; color: var(--color-faint); font-size: 13.5px; line-height: 1.7; pointer-events: none; }
 .canvas-editor-shell.is-modal.is-empty::before { left: 14px; top: 12px; font-size: 14px; line-height: 1.7; }
-.canvas-tiptap { min-height: 84px; max-height: 220px; overflow-y: auto; cursor: text; }
+.canvas-tiptap { min-height: 108px; max-height: 180px; overflow-y: auto; cursor: text; }
 .canvas-editor-shell.is-modal .canvas-tiptap { box-sizing: border-box; width: 100%; min-height: 50vh; max-height: 62vh; padding: 12px 14px; border: 1px solid var(--color-line); border-radius: var(--radius-control); background: var(--color-sunken); }
 .canvas-editor-shell.is-modal .canvas-tiptap:focus-within { border-color: var(--color-accent-line); background: var(--color-surface); box-shadow: 0 0 0 3px var(--color-focus-halo); }
-.canvas-tiptap-content { min-height: 84px; outline: none !important; border: 0 !important; box-shadow: none !important; color: inherit; font: inherit; font-size: 11.5px; line-height: 1.75; word-break: break-word; }
+.canvas-tiptap-content { min-height: 108px; outline: none !important; border: 0 !important; box-shadow: none !important; color: inherit; font: inherit; font-size: 13.5px; line-height: 1.7; word-break: break-word; }
 .canvas-tiptap-content:focus, .canvas-tiptap-content:focus-visible { outline: none !important; box-shadow: none !important; }
 .canvas-editor-shell.is-modal .canvas-tiptap-content { min-height: calc(50vh - 28px); font-size: 14px; line-height: 1.75; }
 .canvas-tiptap-content p { margin: 0; }
 .canvas-chip-wrap { display: inline; }
-.canvas-mention-chip { display: inline-flex; align-items: center; gap: 4px; vertical-align: -3px; margin: 0 2px; padding: 1px 6px 1px 2px; border-radius: 6px; background: color-mix(in oklab, var(--color-ink) 7%, transparent); color: var(--color-ink); font-size: 11.5px; font-weight: 500; line-height: 1.4; cursor: default; user-select: none; transition: background var(--duration) var(--ease), box-shadow var(--duration) var(--ease); }
+.canvas-mention-chip { display: inline-flex; align-items: center; gap: 5px; vertical-align: -3px; margin: 0 2px; padding: 2px 7px 2px 3px; border-radius: 7px; background: color-mix(in oklab, var(--color-ink) 7%, transparent); color: var(--color-ink); font-size: 12.5px; font-weight: 500; line-height: 1.4; cursor: default; user-select: none; transition: background var(--duration) var(--ease), box-shadow var(--duration) var(--ease); }
 .canvas-editor-shell.is-modal .canvas-mention-chip { gap: 5px; vertical-align: -4px; padding: 2px 8px 2px 3px; font-size: 13px; }
 .canvas-mention-chip:hover { background: color-mix(in oklab, var(--color-ink) 12%, transparent); }
 .canvas-mention-chip.is-selected { box-shadow: 0 0 0 1.5px var(--color-accent); background: var(--color-accent-soft); }
 .canvas-mention-chip.is-missing { color: var(--color-muted); opacity: .75; }
-.canvas-mention-chip img { display: block; flex: none; width: 16px; height: 16px; border-radius: 4px; object-fit: cover; background: var(--color-sunken); }
+.canvas-mention-chip img { display: block; flex: none; width: 18px; height: 18px; border-radius: 4px; object-fit: cover; background: var(--color-sunken); }
 .canvas-editor-shell.is-modal .canvas-mention-chip img { width: 18px; height: 18px; }
 .canvas-mention-chip-label { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .canvas-chip-preview { position: fixed; z-index: 9999; padding: 6px; border: 1px solid var(--color-line); border-radius: 14px; background: var(--color-base); box-shadow: 0 14px 36px color-mix(in srgb, var(--color-ink) 18%, transparent); pointer-events: none; }
@@ -205,14 +213,14 @@
 .canvas-error { color: var(--color-danger); }
 .canvas-error svg { flex: none; margin-top: 2px; }
 /* 图片卡、视频卡的生成参数面板：浮在卡片下方，不随画布缩放，任何缩放比例下都能看清、能点 */
-.canvas-params { box-sizing: border-box; width: min(460px, calc(100vw - 48px)); padding: 12px; border: 1px solid var(--color-line); border-radius: 16px; background: var(--color-raised); backdrop-filter: blur(14px); box-shadow: 0 10px 30px color-mix(in srgb, var(--color-ink) 14%, transparent); }
+.canvas-params { box-sizing: border-box; width: min(560px, calc(100vw - 48px)); padding: 16px; border: 1px solid var(--color-line); border-radius: 18px; background: var(--color-raised); backdrop-filter: blur(14px); box-shadow: 0 10px 30px color-mix(in srgb, var(--color-ink) 14%, transparent); }
 .canvas-media-card { padding: 0; }
 .canvas-media-card.is-failed { border-color: var(--color-danger); }
-.canvas-controls { display: flex; align-items: center; gap: 6px; }
-.canvas-controls-right { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.canvas-controls { display: flex; align-items: center; gap: 8px; }
+.canvas-controls-right { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; }
 .canvas-controls-right .canvas-run { margin-left: 0; }
 .canvas-action-wrap { display: inline-flex; }
-.canvas-action-icon { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: var(--color-sunken); color: var(--color-ink-2); cursor: pointer; transition: background var(--duration) var(--ease), color var(--duration) var(--ease), transform var(--duration) var(--ease); }
+.canvas-action-icon { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: var(--color-sunken); color: var(--color-ink-2); cursor: pointer; transition: background var(--duration) var(--ease), color var(--duration) var(--ease), transform var(--duration) var(--ease); }
 .canvas-action-icon.is-accent { color: var(--color-accent-strong); }
 .canvas-action-icon:hover:not(:disabled) { background: var(--color-accent-soft); color: var(--color-accent-strong); }
 .canvas-action-icon:active:not(:disabled) { transform: scale(.94); }
@@ -220,15 +228,16 @@
 .canvas-action-icon.is-loading:disabled { opacity: 1; background: var(--color-accent-soft); cursor: progress; }
 .canvas-action-icon:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 /* 参数下拉用 Element 的 ElSelect：和面板里的输入框同一套底色、圆角 */
-.canvas-select .el-select__wrapper { min-height: 30px; padding: 0 8px 0 10px; border-radius: 9px; background: var(--color-sunken); box-shadow: none; font-size: 12.5px; }
+.canvas-select .el-select__wrapper { min-height: 34px; padding: 0 10px 0 12px; border-radius: 10px; background: var(--color-sunken); box-shadow: none; font-size: 13px; }
 /* is-bare 去掉全局输入框细边，跟“比例 · 分辨率”按钮一样无边框；全局 borderless.css 用 !important 清掉了 box-shadow，这里的悬停描边也得用 !important */
 :root body .canvas-select.is-bare .el-select__wrapper:is(:hover, .is-focused) { box-shadow: 0 0 0 1px var(--color-accent-line) inset !important; }
 .canvas-select .el-select__selected-item { color: var(--color-ink-2); }
 /* 图片卡“比例 · 分辨率”合在一个弹窗里 */
-.canvas-size-trigger { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 9px 0 10px; border: 0; border-radius: 9px; background: var(--color-sunken); color: var(--color-ink-2); font: inherit; font-size: 12.5px; white-space: nowrap; cursor: pointer; }
+.canvas-size-trigger { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 11px 0 12px; border: 0; border-radius: 10px; background: var(--color-sunken); color: var(--color-ink-2); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
 .canvas-size-trigger:hover, .canvas-size-trigger.is-open { box-shadow: 0 0 0 1px var(--color-accent-line) inset; }
 .canvas-size-trigger { transition: box-shadow var(--duration) var(--ease), transform var(--duration) var(--ease); }
 .canvas-size-trigger:active { transform: scale(.96); }
+.canvas-controls .studio-pill { height: 34px; min-width: 0; max-width: 192px; padding: 0 12px; border-radius: 10px; font-size: 13px; }
 .canvas-size-trigger svg { color: var(--color-muted); transition: transform var(--duration) var(--ease), color var(--duration) var(--ease); }
 .canvas-size-trigger.is-open svg { transform: rotate(180deg); color: var(--color-accent); }
 @media (prefers-reduced-motion: reduce) { .canvas-size-trigger, .canvas-size-trigger svg { transition: none; } .canvas-size-trigger:active { transform: none; } }
@@ -273,7 +282,7 @@
 .canvas-duration-box input { width: 100%; min-width: 0; padding: 0; border: 0 !important; background: transparent !important; box-shadow: none !important; color: inherit; font: inherit; font-weight: 500; outline: none; -moz-appearance: textfield; }
 .canvas-duration-box input::-webkit-outer-spin-button, .canvas-duration-box input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .canvas-duration-box span { color: var(--color-faint); font-size: 12px; }
-.canvas-run { margin-left: auto; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: var(--color-accent); color: var(--color-on-accent); cursor: pointer; transition: background var(--duration) var(--ease), transform var(--duration) var(--ease); }
+.canvas-run { margin-left: auto; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: var(--color-accent); color: var(--color-on-accent); cursor: pointer; transition: background var(--duration) var(--ease), transform var(--duration) var(--ease); }
 .canvas-run:hover:not(:disabled) { background: var(--color-accent-strong); }
 .canvas-run:active:not(:disabled) { transform: scale(.96); }
 .canvas-run:disabled { opacity: .5; cursor: progress; }

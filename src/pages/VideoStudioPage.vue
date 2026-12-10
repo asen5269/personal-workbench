@@ -5,7 +5,6 @@
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox, ElProgress, ElTooltip } from 'element-plus'
 import { IconVideo, IconSparkles, IconSettings, IconPhotoPlus, IconX, IconDownload, IconCopy, IconTrash, IconInfoCircle, IconRefresh, IconAlertTriangle } from '@tabler/icons-vue'
-import StudioSegmented from '../components/studio/StudioSegmented.vue'
 import StudioPromptEditor from '../components/studio/StudioPromptEditor.vue'
 import StudioModelPicker from '../components/studio/StudioModelPicker.vue'
 import { assetToDataUrl } from '../state/ai-assets.js'
@@ -21,7 +20,6 @@ const sizes = [
   { value: '1280x720', label: '横屏 1280×720' }, { value: '720x1280', label: '竖屏 720×1280' },
   { value: '1792x1024', label: '横屏 1792×1024（sora-2-pro）' }, { value: '1024x1792', label: '竖屏 1024×1792（sora-2-pro）' },
 ]
-const durations = [{ value: '4', label: '4 秒' }, { value: '8', label: '8 秒' }, { value: '12', label: '12 秒' }]
 const statusText = { queued: '排队中', in_progress: '生成中', downloading: '保存到本机', completed: '已完成', failed: '失败' }
 const ACTIVE = new Set(['queued', 'in_progress', 'downloading'])
 
@@ -29,6 +27,24 @@ const restore = () => { try { return JSON.parse(localStorage.getItem(FORM_KEY)) 
 const saved = restore()
 const form = reactive({ modelId: typeof saved.modelId === 'string' ? saved.modelId : '', prompt: saved.prompt || '', size: saved.size || '1280x720', seconds: saved.seconds || '8' })
 watch(form, value => { try { localStorage.setItem(FORM_KEY, JSON.stringify(value)) } catch {} }, { deep: true })
+
+const MIN_SECONDS = 1, MAX_SECONDS = 999, SLIDER_MAX_SECONDS = 30
+const durationNumber = computed({
+  get: () => {
+    const n = Number.parseInt(form.seconds, 10)
+    return Number.isFinite(n) ? Math.min(MAX_SECONDS, Math.max(MIN_SECONDS, n)) : 8
+  },
+  set: value => {
+    if (value === null || value === undefined || value === '') return
+    const n = Number.parseInt(value, 10)
+    if (!Number.isFinite(n)) return
+    form.seconds = String(Math.min(MAX_SECONDS, Math.max(MIN_SECONDS, n)))
+  },
+})
+const durationSlider = computed({
+  get: () => Math.min(SLIDER_MAX_SECONDS, durationNumber.value),
+  set: value => { durationNumber.value = value },
+})
 
 const config = computed(() => (modelConfigRevision.value, readStudioConfig('video', form.modelId))) // 在“设置 → 模型配置”或页面下拉里切换，这里马上更新
 const configured = computed(() => studioConfigured(config.value))
@@ -194,8 +210,32 @@ watch(configured, schedule)
           </div>
           <div class="studio-list">
             <div class="studio-row studio-row--stack">
-              <span class="studio-row-label">时长</span>
-              <StudioSegmented v-model="form.seconds" :options="durations" label="时长" />
+              <div class="studio-duration-head">
+                <span class="studio-row-label">时长</span>
+                <div class="studio-duration-input">
+                  <el-input-number
+                    v-model="durationNumber"
+                    :min="MIN_SECONDS"
+                    :max="MAX_SECONDS"
+                    :step="1"
+                    :precision="0"
+                    :controls="false"
+                    :value-on-clear="8"
+                    size="small"
+                    aria-label="时长（秒）"
+                  />
+                  <span class="studio-duration-unit">秒</span>
+                </div>
+              </div>
+              <el-slider
+                v-model="durationSlider"
+                :min="MIN_SECONDS"
+                :max="SLIDER_MAX_SECONDS"
+                :step="1"
+                :show-tooltip="false"
+                class="studio-duration-slider"
+                aria-label="滑动调整视频时长"
+              />
             </div>
             <div class="studio-row">
               <span class="studio-row-label">分辨率</span>

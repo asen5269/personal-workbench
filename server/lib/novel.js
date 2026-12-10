@@ -414,7 +414,7 @@ async function callJsonLlm(fetchImpl, config, messages, { temperature = 0.6, tim
   }
 }
 
-export function registerNovel(app, db, { fetchImpl = fetch, connectTimeout = 30000, idleTimeout = 90000 } = {}) {
+export function registerNovel(app, db, { fetchImpl = fetch, connectTimeout = 180000, idleTimeout = 300000 } = {}) {
   initSchema(db)
 
   // ---------- 1. 书架 CRUD ----------
@@ -934,12 +934,13 @@ export function registerNovel(app, db, { fetchImpl = fetch, connectTimeout = 300
       return reply.code(err.statusCode).send({ error: err.message })
     }
 
+    refresh()
     reply.hijack()
     reply.raw.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' })
     const send = ev => { if (!reply.raw.destroyed && !reply.raw.writableEnded) reply.raw.write(JSON.stringify(ev) + '\n') }
     try {
       let any = false
-      for await (const delta of readDeltas(upstream.body)) { refresh(); any = true; send({ delta }) }
+      for await (const delta of readDeltas(upstream.body, { onChunk: refresh })) { any = true; send({ delta }) }
       if (!any) send({ error: '模型未返回任何文本' })
       else send({ done: true })
     } catch (err) {

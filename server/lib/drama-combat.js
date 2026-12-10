@@ -1,11 +1,6 @@
-// 打戏三档（漫剧老李 sd-combat-engine 〇节）：R1 写实克制 / R2 商业高燃 / R3 玄幻大招。
-// 拆分镜、封装投喂稿时按项目的档位注入打戏规则；本机装了老李套装时，
-// 再附上对应引擎核心规则库的节选，没装就只用这里的内置要点。
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { homedir } from 'node:os'
-
-const SKILLS_DIR = join(homedir(), '.gemini', 'config', 'skills')
+// 打戏三档（R1 写实克制 / R2 商业高燃 / R3 玄幻大招）。
+// 拆分镜、封装投喂稿时按项目的档位注入内置打戏规则（完全自包含，不依赖外部 skills 目录）。
+import { COMBAT_REFERENCE_DOCS } from './drama-combat-rules.js'
 
 export const COMBAT_TIERS = {
   R1: {
@@ -17,11 +12,7 @@ export const COMBAT_TIERS = {
       '受击要有真实物理反馈：身体失衡、后撤步、撞到场景物件；腾空旋转、连续空翻不超过真人能力。',
       '多人战斗按三拍轮转（打一个、挡一个、躲一个），同一时刻只给观众一个焦点。',
     ],
-    refs: [
-      ['sd-real-engine', 'r1-combat-core.md'],
-      ['sd-real-engine', 'kinetic-chain-11.md'],
-      ['sd-real-engine', 'defense-evasion-rules.md'],
-    ],
+    refs: ['r1-combat-core.md', 'kinetic-chain-11.md', 'defense-evasion-rules.md'],
   },
   R2: {
     label: 'R2 商业高燃',
@@ -32,10 +23,7 @@ export const COMBAT_TIERS = {
       '8~12 秒区间必须出现一次局势逆转、破防或破绽抓取。',
       '禁用慢镜/升格，禁止“对峙 2 秒、蓄势待发、站立凝视”等静止段——情绪和蓄力都在运动中完成。',
     ],
-    refs: [
-      ['sd-combat-engine', 'tier-and-finisher-system.md'],
-      ['sd-combat-engine', 'eight-sentence-masters.md'],
-    ],
+    refs: ['tier-and-finisher-system.md', 'eight-sentence-masters.md'],
   },
   R3: {
     label: 'R3 玄幻大招',
@@ -46,32 +34,23 @@ export const COMBAT_TIERS = {
       '特效拉满但要有三层：核心能量、外围粒子、环境破坏；终结招收束到空间闭环（炸裂、塌陷、封印、吞没之一）。',
       '开局硬撞、近景对招、最高燃定格同 R2 必选；同样禁止静止对峙和慢镜。',
     ],
-    refs: [
-      ['sd-xuanhuan-engine', 'core-combat-laws.md'],
-      ['sd-xuanhuan-engine', 'xuanhuan-elements-vfx.md'],
-    ],
+    refs: ['core-combat-laws.md', 'xuanhuan-elements-vfx.md'],
   },
 }
 
 const REF_BUDGET = 5000
 
-/** 读规则库节选：去掉 frontmatter，按预算截断；没装套装返回空串。 */
-export function loadCombatReference(tier, { skillsDir = SKILLS_DIR, budget = REF_BUDGET } = {}) {
+/** 读取内置规则库节选，按预算截断。 */
+export function loadCombatReference(tier, { budget = REF_BUDGET, docs = COMBAT_REFERENCE_DOCS } = {}) {
   const def = COMBAT_TIERS[tier]
   if (!def) return ''
   const parts = []
   let left = budget
-  for (const [skill, file] of def.refs) {
+  for (const file of def.refs) {
     if (left <= 200) break
-    const path = join(skillsDir, skill, 'references', file)
-    if (!existsSync(path)) continue
-    let text = ''
-    try {
-      text = readFileSync(path, 'utf8')
-    } catch {
-      continue
-    }
-    text = text.replace(/^---\n[\s\S]*?\n---\n/, '').replace(/\n{3,}/g, '\n\n').trim()
+    const raw = docs?.[file]
+    if (typeof raw !== 'string' || !raw.trim()) continue
+    const text = raw.replace(/^---\n[\s\S]*?\n---\n/, '').replace(/\n{3,}/g, '\n\n').trim()
     const per = Math.min(left, Math.ceil(budget / def.refs.length))
     const cut = text.length > per ? `${text.slice(0, per)}…` : text
     parts.push(`《${file}》节选：\n${cut}`)
@@ -85,7 +64,7 @@ export function combatGuide(tier, options = {}) {
   if (tier === 'none') return ''
   if (tier === 'auto' || !COMBAT_TIERS[tier]) {
     const brief = Object.entries(COMBAT_TIERS)
-      .map(([key, def]) => `- ${def.label}：${def.rules.slice(0, 2).join('')}`)
+      .map(([, def]) => `- ${def.label}：${def.rules.slice(0, 2).join('')}`)
       .join('\n')
     return `打戏规则：本集如有打斗，先按题材定档（写实/现代→R1，多数商业短剧→R2，仙侠玄幻→R3），同一场战斗只用一档，然后按该档写：\n${brief}\n通用：AI 视频没有静止表演能力，禁止对峙、蓄势、凝视类静止段，命中瞬间 1~2 帧微停顿是唯一允许的定格。没有打斗就忽略本段。`
   }
@@ -94,6 +73,6 @@ export function combatGuide(tier, options = {}) {
   return [
     `打戏规则（项目锁定 ${def.label}；本集所有打斗场面都按此档写，文戏不受影响）：`,
     ...def.rules.map((r, i) => `${i + 1}. ${r}`),
-    ref ? `\n以下是漫剧老李规则库节选，与上面要点冲突时以要点为准：\n${ref}` : '',
+    ref ? `\n以下是内置打戏规则库细则，与上面要点冲突时以要点为准：\n${ref}` : '',
   ].filter(Boolean).join('\n')
 }

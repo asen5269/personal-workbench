@@ -6,7 +6,7 @@ import { ElSelect, ElOption, ElTooltip } from 'element-plus'
 import CanvasNodeToolbar from './CanvasNodeToolbar.vue'
 import { IconDownload, IconMovie, IconPlayerStopFilled, IconAlertTriangle, IconSparkles, IconSettings } from '@tabler/icons-vue'
 import CanvasHandles from './CanvasHandles.vue'
-import CanvasNodeHead from './CanvasNodeHead.vue'
+import CanvasFloatingHead from './CanvasFloatingHead.vue'
 import CanvasPromptInput from './CanvasPromptInput.vue'
 import CanvasVideoDurationPicker from './CanvasVideoDurationPicker.vue'
 import StudioModelPicker from '../studio/StudioModelPicker.vue'
@@ -34,14 +34,14 @@ const set = patch => canvas.patch(props.id, patch)
 
 <template>
   <div class="canvas-card canvas-gen canvas-media-card" :class="{ 'is-running': running, 'is-failed': run?.status === 'failed' }">
-    <CanvasNodeToolbar :selected="selected">
+    <CanvasFloatingHead :node-id="id" type="video" :label="data.label" :fallback="defaultLabel" :status="running ? run.text : ''" @update:label="set({ label: $event })" />
+
+    <CanvasNodeToolbar :selected="selected" :offset="46">
       <div class="canvas-toolbar" role="toolbar" aria-label="视频卡操作">
         <a v-if="ready" :href="`/api/videos/${item.id}/file?download=1`" download><IconDownload :size="16" />下载视频</a>
         <span v-else class="canvas-toolbar-hint">视频生成要几分钟，可以离开页面，回来会接上</span>
       </div>
     </CanvasNodeToolbar>
-
-    <CanvasNodeHead type="video" :label="data.label" :fallback="defaultLabel" :status="running ? run.text : ''" @update:label="set({ label: $event })" />
 
     <div class="canvas-preview" :class="{ 'is-empty': !ready }" :style="ready ? undefined : { aspectRatio: videoRatioOf(data.size) }">
       <video v-if="ready" class="nodrag" :src="`/api/videos/${item.id}/file`" :poster="item.hasThumb ? `/api/videos/${item.id}/thumbnail` : undefined" controls preload="metadata" playsinline />

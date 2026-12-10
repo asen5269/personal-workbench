@@ -142,11 +142,39 @@ test('drama studio API: novel import, full AI pipeline, canvas export, and markd
   }
 
   try {
-    // 0. 检查漫剧老李预设接口
+    // 0. 检查内置导演预设接口、题材推荐与自定义风格卡
     const presets = await call('GET', '/api/drama/presets')
     assert.equal(presets.status, 200)
-    assert.ok(presets.body.directorCards.length >= 8)
+    assert.ok(presets.body.directorCards.length >= 75)
     assert.equal(presets.body.defaultLocks.videoModel, '2.5')
+
+    const recRes = await call('POST', '/api/drama/styles/recommend', { query: '2000年代真实写实盗墓纪录片', top: 4 })
+    assert.equal(recRes.status, 200)
+    assert.equal(recRes.body.candidates[0].id, 'doc-2000s')
+
+    const customCreated = await call('POST', '/api/drama/styles', {
+      name: '自建冷峻写实',
+      base: '真人实拍质感',
+      phrase: '冷灰自然光·纪实手持',
+      fight: 2,
+      vfx: 0,
+    })
+    assert.equal(customCreated.status, 200)
+    assert.equal(customCreated.body.isCustom, true)
+    assert.match(customCreated.body.defaultPreviewPrompt, /16:9电影画幅/)
+    const prevSave = await call('PUT', `/api/drama/styles/${customCreated.body.id}/preview`, {
+      image_url: '/api/canvases/assets/style-preview.png',
+      prompt: '自定义中文样张对照词',
+    })
+    assert.equal(prevSave.status, 200)
+    assert.equal(prevSave.body.previewImageUrl, '/api/canvases/assets/style-preview.png')
+    const presetsAfter = await call('GET', '/api/drama/presets')
+    const hitCustom = presetsAfter.body.directorCards.find(c => c.id === customCreated.body.id)
+    assert.ok(hitCustom)
+    assert.equal(hitCustom.previewImageUrl, '/api/canvases/assets/style-preview.png')
+    assert.equal(hitCustom.previewPrompt, '自定义中文样张对照词')
+    const customDel = await call('DELETE', `/api/drama/styles/${customCreated.body.id}`)
+    assert.equal(customDel.status, 200)
 
     // 1. 先创建一部测试小说
     const novel = await call('POST', '/api/novels', {
@@ -212,6 +240,7 @@ test('drama studio API: novel import, full AI pipeline, canvas export, and markd
     const charAsset = assetsRes.body.assets.find(a => a.kind === 'character')
     assert.equal(charAsset.image_url, '/api/images/11111111-1111-1111-1111-111111111111/file')
     assert.equal(sceneAsset.extra.assetNo, '图1')
+    assert.ok(!sceneAsset.image_prompt.includes('二合一方案'), '场景提示词不应保留方案设定词')
     assert.equal(charAsset.extra.assetNo, '图2')
 
     // 5b. 增量补齐模式（第2集调用 ai/assets 时保留已有资产不覆盖）
@@ -277,24 +306,20 @@ test('drama studio API: novel import, full AI pipeline, canvas export, and markd
     assert.match(feedRes.body.previs_md, /预演故事板/)
     assert.match(feedRes.body.continuity_md, /SET_STATE/)
 
-    // 8. 本地机检与离线 HTML 分镜看板
+    // 8. 本地机检与离线 HTML 分镜看板（纯 Node.js 内置，永远可用）
     const checkRes = await call('POST', `/api/drama/projects/${projectId}/episodes/${epId}/check`, {})
     assert.equal(checkRes.status, 200)
-    assert.equal(typeof checkRes.body.available, 'boolean')
-    if (checkRes.body.available) {
-      assert.deepEqual(checkRes.body.checks.map(c => c.key), ['script', 'asset', 'feed', 'dialogue', 'previs'])
-      for (const c of checkRes.body.checks) assert.equal(typeof c.output, 'string')
-    }
+    assert.equal(checkRes.body.available, true)
+    assert.deepEqual(checkRes.body.checks.map(c => c.key), ['script', 'asset', 'feed', 'dialogue', 'previs'])
+    for (const c of checkRes.body.checks) assert.equal(typeof c.output, 'string')
     assert.match(seenPrompts.scriptSys[0], /【本集断章卡点】/)
     assert.match(seenPrompts.scriptSys[0], /【情绪流变】/)
 
-    // 8b. 一键修正投喂稿：本机装了脚本就改写 feed_md，没装返回 503
+    // 8b. 一键修正投喂稿（纯 Node.js 内置）
     const fixRes = await call('POST', `/api/drama/projects/${projectId}/episodes/${epId}/feed/autofix`, {})
-    assert.ok([200, 503].includes(fixRes.status), `autofix status ${fixRes.status}`)
-    if (fixRes.status === 200) {
-      assert.equal(typeof fixRes.body.changed, 'boolean')
-      assert.match(fixRes.body.episode.feed_md, /【画幅风格】/)
-    }
+    assert.equal(fixRes.status, 200)
+    assert.equal(typeof fixRes.body.changed, 'boolean')
+    assert.match(fixRes.body.episode.feed_md, /【画幅风格】/)
     const boardRes = await call('GET', `/api/drama/projects/${projectId}/episodes/${epId}/board`)
     assert.equal(boardRes.status, 200)
     assert.match(String(boardRes.body), /测试高三/)
@@ -310,6 +335,8 @@ test('drama studio API: novel import, full AI pipeline, canvas export, and markd
     assert.equal(canvasDetail.status, 200)
     assert.ok(canvasDetail.body.nodes.length >= 5)
     assert.ok(canvasDetail.body.edges.some(e => e.label === '资产参考'))
+    const sceneImgNode = canvasDetail.body.nodes.find(n => n.type === 'image' && n.data?.label?.includes('高三七班教室'))
+    assert.ok(sceneImgNode && !sceneImgNode.data.prompt.includes('【场景站位图】'), '画布场景图节点不应带工程前缀')
 
     // 9b. 已有投喂稿 feed_md 时，发送到画布按投喂稿分段生成视频卡并自动连线与重映射 @图N（同时兼容末段漏闭合反引号）
     await call('PUT', `/api/drama/projects/${projectId}/episodes/${epId}`, {

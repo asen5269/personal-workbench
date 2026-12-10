@@ -54,8 +54,8 @@ const checkItems = computed(() => {
   if (!r) return []
   if (Array.isArray(r.checks) && r.checks.length) return r.checks
   return [
-    { key: 'asset', label: '资产描述检查', script: 'check_asset_blocks.py', ok: r.passed, output: r.assetCheck },
-    { key: 'feed', label: '投喂闸门', script: 'gate_check.py', ok: r.passed, output: r.feedCheck },
+    { key: 'asset', label: '资产描述检查', script: 'builtin:assets', ok: r.passed, output: r.assetCheck },
+    { key: 'feed', label: '投喂闸门', script: 'builtin:feed', ok: r.passed, output: r.feedCheck },
   ]
 })
 const openChecks = ref(new Set())

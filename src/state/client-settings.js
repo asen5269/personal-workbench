@@ -27,7 +27,8 @@ export async function syncClientSettings() {
 export async function applyClientSettings() {
   const response = await fetch('/api/settings/client')
   if (!response.ok) return 0
-  const data = await response.json()
+  const data = await response.json().catch(() => null)
+  if (!data) return 0
   let count = 0
   try { for (const key of KEYS) if (typeof data[key] === 'string') { localStorage.setItem(key, data[key]); count++ } } catch {}
   last = JSON.stringify(collect())

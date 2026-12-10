@@ -7,7 +7,7 @@ import CanvasNodeToolbar from './CanvasNodeToolbar.vue'
 import { ElMessage, ElTooltip } from 'element-plus'
 import { IconZoomIn, IconDownload, IconPhotoPlus, IconMovie, IconTrash, IconPlayerStopFilled, IconUpload, IconPhoto, IconAlertTriangle, IconSparkles, IconSettings, IconWand, IconLoader2 } from '@tabler/icons-vue'
 import CanvasHandles from './CanvasHandles.vue'
-import CanvasNodeHead from './CanvasNodeHead.vue'
+import CanvasFloatingHead from './CanvasFloatingHead.vue'
 import CanvasImageSizePicker from './CanvasImageSizePicker.vue'
 import StudioModelPicker from '../studio/StudioModelPicker.vue'
 import CanvasPromptInput from './CanvasPromptInput.vue'
@@ -80,7 +80,9 @@ onBeforeUnmount(() => { optimizeAbort?.abort() })
 
 <template>
   <div class="canvas-card canvas-gen canvas-media-card" :class="{ 'is-running': running, 'is-failed': run?.status === 'failed' }">
-    <CanvasNodeToolbar :selected="selected">
+    <CanvasFloatingHead :node-id="id" type="image" :label="data.label" :fallback="defaultLabel" :status="running ? run.text : ''" @update:label="set({ label: $event })" />
+
+    <CanvasNodeToolbar :selected="selected" :offset="46">
       <div class="canvas-toolbar" role="toolbar" aria-label="图片卡操作">
         <template v-if="result">
           <button type="button" @click="canvas.preview(imageUrl(result))"><IconZoomIn :size="16" />放大</button>
@@ -92,8 +94,6 @@ onBeforeUnmount(() => { optimizeAbort?.abort() })
         <button type="button" @click="fileInput.click()"><IconUpload :size="16" />上传图片</button>
       </div>
     </CanvasNodeToolbar>
-
-    <CanvasNodeHead type="image" :label="data.label" :fallback="defaultLabel" :status="running ? run.text : ''" @update:label="set({ label: $event })" />
 
     <div class="canvas-preview" :class="{ 'is-empty': !result }" :style="result ? undefined : { aspectRatio: ratioOf(data.ratio) }">
       <img v-if="result && !missing" :src="imageUrl(result)" alt="生成的图片" draggable="false" @error="missing = true" />

@@ -4,13 +4,13 @@ import { useRouter, useRoute, onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   IconArrowLeft, IconPlus, IconSparkles, IconTrash, IconDownload,
-  IconMovie, IconBook, IconUpload, IconSearch, IconSettings, IconChevronRight,
-  IconLoader2, IconPencil, IconAlertTriangle, IconCircleCheck, IconListNumbers
+  IconMovie, IconSearch, IconSettings, IconChevronRight,
+  IconLoader2, IconPencil, IconAlertTriangle, IconCircleCheck, IconInfoCircle
 } from '@tabler/icons-vue'
 import AppDialog from '../components/AppDialog.vue'
+import DramaProjectHub from '../components/drama/DramaProjectHub.vue'
 import DramaScriptView from '../components/drama/DramaScriptView.vue'
-import DramaStyleView from '../components/drama/DramaStyleView.vue'
-import DramaSeriesPlanView from '../components/drama/DramaSeriesPlanView.vue'
+import DramaCreateDialog from '../components/drama/DramaCreateDialog.vue'
 import DramaAssetsView from '../components/drama/DramaAssetsView.vue'
 import DramaStoryboardsView from '../components/drama/DramaStoryboardsView.vue'
 import DramaFeedView from '../components/drama/DramaFeedView.vue'
@@ -53,14 +53,23 @@ const COMBAT_TIERS = [
 
 // ---------- 预设与项目列表 ----------
 const directorCards = ref([])
-const laoliEngineReady = ref(false)
 const projects = ref([])
 const projQuery = ref('')
 const loadingList = ref(true)
 const currentId = ref('')
+const previewBusyIds = ref([])
+const batchPreview = reactive({
+  running: false,
+  cancelled: false,
+  total: 0,
+  done: 0,
+  failed: 0,
+  currentName: '',
+})
 
-// 工作台导航作用域：'episode'（单集四步）| 'style'（项目设置：导演锁与画风）
-const navScope = ref('episode') // 'episode' | 'style' | 'plan'
+// 三层视图：'list'（项目列表）| 'project'（项目主页：分集列表/全剧规划/项目设置）| 'episode'（单集四步工作台）
+const viewStage = ref('list')
+const projectTab = ref('episodes') // 'episodes' | 'plan' | 'style'
 const activePlanEntry = computed(() => (
   project.value?.series_plan?.episodes?.find(e => e.ep_no === activeEpisode.value?.ep_no) || null
 ))
@@ -143,8 +152,11 @@ const busy = reactive({
   planApply: false,
   sheets: false,
   canvas: false,
+  batchAssets: false,
   batchShots: false,
+  recommend: false,
 })
+const recommendResult = ref(null)
 // 出图状态按「哪张图」分别记，多张图可以同时生成；后端满载时会自动排队重试
 const imageBusy = reactive(new Set())
 const busyImageKeys = computed(() => [...imageBusy])
@@ -178,7 +190,6 @@ const novels = ref([])
 const localBooks = ref([])
 const novelChapters = ref([])
 const lastAutoTitle = ref('')
-const txtPicker = ref(null)
 const uploadingTxt = ref(false)
 const createForm = reactive({
   title: '',
@@ -400,12 +411,35 @@ async function saveBeforeLeaving() {
   }
 }
 
+function syncRouteQuery() {
+  if (!currentId.value) {
+    if (route.query.project || route.query.stage || route.query.ep || route.query.tab) {
+      router.replace({ query: {} }).catch(() => {})
+    }
+    return
+  }
+  const query = { project: currentId.value, stage: viewStage.value }
+  if (viewStage.value === 'project' && projectTab.value !== 'episodes') query.tab = projectTab.value
+  if (viewStage.value === 'episode') {
+    if (activeEpisodeId.value) query.ep = activeEpisodeId.value
+    if (episodeTab.value !== 'script') query.tab = episodeTab.value
+  }
+  router.replace({ query }).catch(() => {})
+}
+
 async function leaveProject() {
   if (!(await saveBeforeLeaving())) return
   clearTimeout(autosaveTimer)
   currentId.value = ''
   project.value = null
+  viewStage.value = 'list'
+  syncRouteQuery()
   loadProjects()
+}
+
+async function backToProjectHub(tab = 'episodes') {
+  if (!(await saveBeforeLeaving())) return
+  await openProject(currentId.value, { epId: activeEpisodeId.value, stage: 'project', tab })
 }
 
 function retrySave() {
@@ -427,7 +461,6 @@ async function loadPresets() {
   try {
     const res = await request('/api/drama/presets')
     directorCards.value = res.directorCards || []
-    laoliEngineReady.value = Boolean(res.laoliEngineReady)
     if (res.defaultLocks) Object.assign(createForm.locks, res.defaultLocks)
   } catch {}
 }
@@ -443,31 +476,40 @@ async function loadProjects() {
   }
 }
 
-async function openProject(id, epId = '') {
+async function openProject(id, { epId = '', stage = 'project', tab = '' } = {}) {
   try {
     const query = epId ? `?episodeId=${encodeURIComponent(epId)}` : ''
     const data = await request(`/api/drama/projects/${encodeURIComponent(id)}${query}`)
     currentId.value = id
     hydrateUiState(data)
-    if (!epId) {
-      navScope.value = 'episode'
+    viewStage.value = stage === 'episode' ? 'episode' : 'project'
+    if (viewStage.value === 'project') {
+      projectTab.value = ['episodes', 'plan', 'style'].includes(tab) ? tab : 'episodes'
+    } else if (['script', 'assets', 'storyboards', 'feed'].includes(tab)) {
+      episodeTab.value = tab
+    } else if (!epId) {
       episodeTab.value = 'script'
     }
+    syncRouteQuery()
   } catch (e) {
     ElMessage.error(e.message)
   }
 }
 
-async function switchEpisode(epId) {
+async function enterEpisode(epId, tab = '') {
   if (!currentId.value || !epId) return
   if (!(await saveBeforeLeaving())) return
-  // 先切回分集视图再换数据：否则规划/设置页里的自适应输入框会在卸载后还去量高度
-  navScope.value = 'episode'
-  await openProject(currentId.value, epId)
-  if (activeEpisode.value && !activeEpisode.value.script_md?.trim()) {
+  const resolvedTab = tab || (viewStage.value === 'episode' ? episodeTab.value : 'script')
+  await openProject(currentId.value, { epId, stage: 'episode', tab: resolvedTab })
+  if (!tab && activeEpisode.value && !activeEpisode.value.script_md?.trim()) {
     episodeTab.value = 'script'
+    syncRouteQuery()
   }
 }
+
+watch([viewStage, projectTab, episodeTab], () => {
+  if (currentId.value && project.value) syncRouteQuery()
+})
 
 // ---------- 新建项目向导 ----------
 function applyAutoTitle(bookTitle) {
@@ -600,8 +642,9 @@ async function submitCreateProject() {
     await loadProjects()
     currentId.value = created.project.id
     hydrateUiState(created)
-    navScope.value = 'episode'
+    viewStage.value = 'episode'
     episodeTab.value = 'script'
+    syncRouteQuery()
     ElMessage.success('已创建剧本项目')
   } catch (e) {
     ElMessage.error(e.message)
@@ -758,29 +801,27 @@ async function addEpisode() {
     epForm.chapter_id = ''
     epForm.title = ''
     epForm.source_text = ''
-    await openProject(project.value.id, ep.id)
-    navScope.value = 'episode'
-    episodeTab.value = 'script'
+    await openProject(project.value.id, { epId: ep.id, stage: 'episode', tab: 'script' })
     ElMessage.success(`已新增 EP${String(ep.ep_no).padStart(3, '0')} ${ep.title}`)
   } catch (e) {
     ElMessage.error(e.message)
   }
 }
 
-async function removeActiveEpisode() {
-  if (!activeEpisode.value || episodes.value.length <= 1) return
-  const ep = activeEpisode.value
+async function removeEpisode(ep = activeEpisode.value) {
+  if (!ep || episodes.value.length <= 1) return
   try {
     await ElMessageBox.confirm(`确定删除分集「EP${String(ep.ep_no).padStart(3, '0')} ${ep.title}」及其分镜吗？`, '删除分集', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
     // 先保存资产、项目设置等其他改动，再删除；被删的这集不再自动保存
     episodeTracker.forget(ep.id)
-    for (const shot of shots.value) shotTracker.forget(shot.id)
+    if (ep.id === activeEpisodeId.value) {
+      for (const shot of shots.value) shotTracker.forget(shot.id)
+    }
     if (!(await saveBeforeLeaving())) return
     await request(`/api/drama/projects/${project.value.id}/episodes/${ep.id}`, { method: 'DELETE' })
     const remaining = episodes.value.filter(e => e.id !== ep.id)
-    await openProject(project.value.id, remaining[0]?.id || '')
-    navScope.value = 'episode'
-    episodeTab.value = 'script'
+    const nextEpId = ep.id === activeEpisodeId.value ? (remaining[0]?.id || '') : activeEpisodeId.value
+    await openProject(project.value.id, { epId: nextEpId, stage: viewStage.value, tab: viewStage.value === 'project' ? projectTab.value : 'script' })
     ElMessage.success('已删除该分集')
   } catch (e) {
     if (e !== 'cancel' && e !== 'close') ElMessage.error(e.message)
@@ -888,8 +929,7 @@ async function applySeriesPlan() {
   try {
     if (!(await flushSaves())) throw new Error('有改动没保存成功，先重试保存')
     const res = await request(`/api/drama/projects/${project.value.id}/series-plan/apply`, jsonPost({}))
-    await openProject(currentId.value, activeEpisodeId.value)
-    navScope.value = 'plan'
+    await openProject(currentId.value, { epId: activeEpisodeId.value, stage: 'project', tab: 'plan' })
     ElMessage.success(res.created || res.updated ? `新建 ${res.created} 集，更新 ${res.updated} 集` : '分集已和规划一致')
   } catch (e) {
     ElMessage.error(e.message)
@@ -950,6 +990,169 @@ async function handleUploadLookdev(file) {
   } catch (e) {
     ElMessage.error(e.message)
   }
+}
+
+async function recommendStyles({ query, visual_base } = {}) {
+  busy.recommend = true
+  try {
+    recommendResult.value = await request('/api/drama/styles/recommend', jsonPost({
+      query: String(query || '').trim(),
+      visual_base: visual_base || '',
+      top: 6,
+    }))
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    busy.recommend = false
+  }
+}
+
+async function saveCustomStyleCard(form) {
+  try {
+    const saved = await request('/api/drama/styles', jsonPost(form))
+    directorCards.value = [saved, ...directorCards.value.filter(c => c.id !== saved.id)]
+    if (project.value?.locks) {
+      onSelectDirectorCard(saved.id, project.value.locks, true)
+    }
+    ElMessage.success(`已保存自定义风格卡「${saved.name}」`)
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+async function deleteCustomStyleCard(card) {
+  try {
+    await ElMessageBox.confirm(`确定删除自定义风格卡「${card.name}」吗？`, '删除风格卡', {
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+    await request(`/api/drama/styles/${encodeURIComponent(card.id)}`, { method: 'DELETE' })
+    directorCards.value = directorCards.value.filter(c => c.id !== card.id)
+    if (project.value?.locks?.directorCardId === card.id && directorCards.value[0]) {
+      project.value.locks.directorCardId = directorCards.value[0].id
+    }
+    ElMessage.success('已删除自定义风格卡')
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(e.message)
+  }
+}
+
+function setPreviewBusy(cardId, on) {
+  const next = new Set(previewBusyIds.value)
+  if (on) next.add(cardId)
+  else next.delete(cardId)
+  previewBusyIds.value = [...next]
+}
+
+function applyCardPreview(cardId, saved) {
+  directorCards.value = directorCards.value.map(c => (
+    c.id === cardId
+      ? {
+          ...c,
+          previewImageUrl: saved.previewImageUrl ?? c.previewImageUrl,
+          previewPrompt: saved.previewPrompt || c.previewPrompt,
+          defaultPreviewPrompt: saved.defaultPreviewPrompt || c.defaultPreviewPrompt,
+        }
+      : c
+  ))
+}
+
+async function generateStylePreview({ card, prompt } = {}, { config: preConfig = null, silent = false } = {}) {
+  const target = card?.id ? card : null
+  if (!target) return false
+  const config = preConfig || requireImageConfig()
+  if (!config) return false
+  if (previewBusyIds.value.includes(target.id)) return false
+
+  const usedPrompt = String(prompt || target.previewPrompt || target.defaultPreviewPrompt || '').trim()
+  if (!usedPrompt) {
+    if (!silent) ElMessage.warning(`「${target.name}」缺少样张提示词`)
+    return false
+  }
+  setPreviewBusy(target.id, true)
+  try {
+    const imageUrl = await generateDramaImage({
+      config,
+      prompt: usedPrompt,
+      aspectRatio: '16:9',
+    })
+    const saved = await request(`/api/drama/styles/${encodeURIComponent(target.id)}/preview`, jsonPut({
+      image_url: imageUrl,
+      prompt: usedPrompt,
+    }))
+    applyCardPreview(target.id, saved)
+    if (!silent) ElMessage.success(`已生成「${target.name}」风格样张`)
+    return true
+  } catch (e) {
+    if (!silent) ElMessage.error(`「${target.name}」生图失败：${e.message}`)
+    return false
+  } finally {
+    setPreviewBusy(target.id, false)
+  }
+}
+
+async function uploadStylePreview({ card, file } = {}) {
+  if (!card?.id || !file) return
+  try {
+    const imageUrl = await uploadLocalImage(file)
+    const saved = await request(`/api/drama/styles/${encodeURIComponent(card.id)}/preview`, jsonPut({
+      image_url: imageUrl,
+      prompt: card.previewPrompt || card.defaultPreviewPrompt || '',
+    }))
+    applyCardPreview(card.id, saved)
+    ElMessage.success(`已更新「${card.name}」风格样张`)
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+async function startBatchStylePreviews(list = null) {
+  if (batchPreview.running) return
+  const pool = Array.isArray(list) && list.length ? list : directorCards.value
+  const queue = pool.filter(c => !c.previewImageUrl)
+  if (!queue.length) {
+    ElMessage.info('所有风格卡都已经生成样张了')
+    return
+  }
+  const config = requireImageConfig()
+  if (!config) return
+
+  batchPreview.running = true
+  batchPreview.cancelled = false
+  batchPreview.total = queue.length
+  batchPreview.done = 0
+  batchPreview.failed = 0
+  batchPreview.currentName = ''
+
+  let cursor = 0
+  const workers = Array.from({ length: Math.min(2, queue.length) }, async () => {
+    while (cursor < queue.length && !batchPreview.cancelled) {
+      const card = queue[cursor++]
+      if (!card) break
+      batchPreview.currentName = card.name
+      const ok = await generateStylePreview({ card }, { config, silent: true })
+      if (!ok) batchPreview.failed += 1
+      batchPreview.done += 1
+    }
+  })
+
+  try {
+    await Promise.all(workers)
+  } finally {
+    const okCount = batchPreview.done - batchPreview.failed
+    const wasCancelled = batchPreview.cancelled
+    batchPreview.running = false
+    batchPreview.cancelled = false
+    batchPreview.currentName = ''
+    if (wasCancelled) ElMessage.info(`已停止批量生图，本次已完成 ${okCount} 张`)
+    else if (batchPreview.failed) ElMessage.warning(`批量生样张结束：成功 ${okCount} 张，失败 ${batchPreview.failed} 张`)
+    else ElMessage.success(`全部 ${okCount} 张风格样张生成完成`)
+  }
+}
+
+function stopBatchStylePreviews() {
+  if (batchPreview.running) batchPreview.cancelled = true
 }
 
 // ---------- 资产管理 ----------
@@ -1024,11 +1227,11 @@ async function deleteAsset(asset) {
   }
 }
 
-async function generateAssetImage(asset) {
-  const config = requireImageConfig()
-  if (!config) return
+async function generateAssetImage(asset, configOverride) {
+  const config = configOverride || requireImageConfig()
+  if (!config) return false
   const key = `asset:${asset.id}`
-  if (!beginImage(key)) return
+  if (!beginImage(key)) return false
   try {
     const refs = project.value?.style_bible?.lookdevImageUrl ? [project.value.style_bible.lookdevImageUrl] : []
     const url = await generateDramaImage({
@@ -1039,12 +1242,20 @@ async function generateAssetImage(asset) {
     })
     asset.image_url = url
     await request(`/api/drama/projects/${project.value.id}/assets/${asset.id}`, jsonPut({ image_url: url, image_prompt: asset.image_prompt }))
-    ElMessage.success(`已生成「${asset.name}」参考图`)
+    if (!configOverride) ElMessage.success(`已生成「${asset.name}」参考图`)
+    return true
   } catch (e) {
-    ElMessage.error(e.message)
+    ElMessage.error(`${asset.name} 出图失败：${e.message}`)
+    return false
   } finally {
     imageBusy.delete(key)
   }
+}
+
+async function saveAndRegenerateAsset(asset) {
+  const saved = await saveAsset(asset, true)
+  if (!saved) return ElMessage.error('保存资产失败，请稍后重试')
+  await generateAssetImage(asset)
 }
 
 async function handleUploadAssetImage({ asset, file }) {
@@ -1223,22 +1434,45 @@ async function handleUploadShotImage({ shot, file }) {
   }
 }
 
+// 3 路并行生图队列，与后端并发上限保持一致
+async function runConcurrentQueue(items, isActive, workerFn, concurrency = 3) {
+  let ok = 0
+  const queue = [...items]
+  const worker = async () => {
+    while (queue.length && isActive()) {
+      if (await workerFn(queue.shift())) ok++
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker))
+  return ok
+}
+
+async function batchGenerateMissingAssets(list = assets.value) {
+  const config = requireImageConfig()
+  if (!config) return
+  const pending = list.filter(a => !a.image_url && (a.image_prompt || a.appearance))
+  if (!pending.length) return ElMessage.info('当前范围资产均已有参考图')
+  busy.batchAssets = true
+  try {
+    const ok = await runConcurrentQueue(pending, () => busy.batchAssets, a => generateAssetImage(a, config))
+    ElMessage.success(`批量出图完成：成功生成 ${ok} / ${pending.length} 张参考图`)
+  } finally {
+    busy.batchAssets = false
+  }
+}
+
+function stopBatchAssets() {
+  busy.batchAssets = false
+}
+
 async function batchGenerateMissingShots() {
   const config = requireImageConfig()
   if (!config) return
   const pending = shots.value.filter(s => !s.image_url && s.first_frame_prompt)
   if (!pending.length) return ElMessage.info('所有分镜均已生成首帧图')
   busy.batchShots = true
-  let ok = 0
   try {
-    // 3 路并行，与后端同时生图上限一致
-    const queue = [...pending]
-    const worker = async () => {
-      while (queue.length && busy.batchShots) {
-        if (await generateShotImage(queue.shift(), config)) ok++
-      }
-    }
-    await Promise.all(Array.from({ length: Math.min(3, queue.length) }, worker))
+    const ok = await runConcurrentQueue(pending, () => busy.batchShots, s => generateShotImage(s, config))
     ElMessage.success(`批量完成：成功生成 ${ok} / ${pending.length} 张首帧图`)
   } finally {
     busy.batchShots = false
@@ -1347,6 +1581,13 @@ onMounted(() => {
   loadPresets()
   loadProjects()
   if (route.query.localBook) openCreateModal(String(route.query.localBook))
+  else if (route.query.project) {
+    openProject(String(route.query.project), {
+      epId: String(route.query.ep || ''),
+      stage: route.query.stage === 'episode' ? 'episode' : 'project',
+      tab: String(route.query.tab || ''),
+    })
+  }
 })
 </script>
 
@@ -1363,7 +1604,6 @@ onMounted(() => {
           <el-input v-model="projQuery" placeholder="搜索剧本项目" clearable style="width:200px">
             <template #prefix><IconSearch :size="15" /></template>
           </el-input>
-          <span v-if="laoliEngineReady" class="drama-badge">老李脚本引擎已就绪</span>
           <el-button type="primary" @click="openCreateModal()">
             <IconPlus :size="16" />新建剧本项目
           </el-button>
@@ -1404,22 +1644,105 @@ onMounted(() => {
       </div>
     </template>
 
-    <!-- ========== 制片工作台：左栏分集，右侧按四步做一集 ========== -->
-    <template v-else>
-      <header class="ds-topbar">
-        <div class="drama-head-left">
-          <button type="button" class="ds-back" title="返回项目列表" aria-label="返回项目列表" @click="leaveProject">
+    <!-- ========== 第 2 层：项目主页（分集列表 / 全剧规划 / 项目设置） ========== -->
+    <DramaProjectHub
+      v-else-if="viewStage === 'project'"
+      v-model:active-tab="projectTab"
+      :project="project"
+      :episodes="episodes"
+      :assets="assets"
+      :episode-progress="episodeProgress"
+      :active-director-card="activeDirectorCard"
+      :director-cards="directorCards"
+      :preview-busy-ids="previewBusyIds"
+      :batch-preview="batchPreview"
+      :busy-plan="busy.plan"
+      :busy-plan-apply="busy.planApply"
+      :busy-style="busy.style"
+      :busy-lookdev="imageBusy.has('lookdev')"
+      :busy-recommend="busy.recommend"
+      :recommend-result="recommendResult"
+      :visual-forms="VISUAL_FORMS"
+      :aspect-ratios="ASPECT_RATIOS"
+      :prompt-langs="PROMPT_LANGS"
+      :video-models="VIDEO_MODELS"
+      :segment-transitions="SEGMENT_TRANSITIONS"
+      :char-layouts="CHAR_LAYOUTS"
+      :scene-schemes="SCENE_SCHEMES"
+      :visual-bases="VISUAL_BASES"
+      :combat-tiers="COMBAT_TIERS"
+      :save-state="saveState"
+      @back="leaveProject"
+      @open-episode="id => enterEpisode(id)"
+      @add-episode="openAddEpisodeModal"
+      @delete-episode="ep => removeEpisode(ep)"
+      @generate-plan="generateSeriesPlan"
+      @apply-plan="applySeriesPlan"
+      @generate-style="generateStyle"
+      @save-style="saveStyle"
+      @select-card="(id, apply) => onSelectDirectorCard(id, project.locks, apply)"
+      @generate-lookdev="generateLookdevImage"
+      @upload-lookdev="handleUploadLookdev"
+      @recommend="recommendStyles"
+      @save-custom-card="saveCustomStyleCard"
+      @delete-custom-card="deleteCustomStyleCard"
+      @generate-card-preview="generateStylePreview"
+      @batch-generate-previews="startBatchStylePreviews"
+      @stop-batch-previews="stopBatchStylePreviews"
+      @upload-card-preview="uploadStylePreview"
+      @copy="copyText"
+      @preview="openPreview"
+    >
+      <template #save-status>
+        <span class="ds-save-state" :class="`is-${saveState}`" role="status" aria-live="polite">
+          <template v-if="saveState === 'saving'"><IconLoader2 :size="14" class="ds-spin" />保存中…</template>
+          <template v-else-if="saveState === 'dirty'"><IconPencil :size="14" />有改动，稍后自动保存</template>
+          <template v-else-if="saveState === 'error'">
+            <IconAlertTriangle :size="14" />保存失败
+            <el-button link type="danger" size="small" @click="retrySave">重试</el-button>
+          </template>
+          <template v-else><IconCircleCheck :size="14" />已自动保存</template>
+        </span>
+      </template>
+    </DramaProjectHub>
+
+    <!-- ========== 第 3 层：单集制片工作台（无左栏 + 顶栏融合四步） ========== -->
+    <template v-else-if="activeEpisode">
+      <header class="ds-topbar ds-topbar-ep">
+        <div class="ds-topbar-left">
+          <button type="button" class="ds-back" title="返回项目主页" aria-label="返回项目主页" @click="backToProjectHub('episodes')">
             <IconArrowLeft :size="17" />
           </button>
-          <h2 class="ds-topbar-title">{{ project.title }}</h2>
-          <button type="button" class="ds-lock-capsule" title="修改导演锁与画风" @click="navScope = 'style'">
-            <span>Seedance {{ project.locks?.videoModel || '2.5' }}</span>
-            <span>{{ project.aspect_ratio }}</span>
-            <span>{{ project.locks?.visualBase || project.visual_form }}</span>
-            <span v-if="activeDirectorCard">{{ activeDirectorCard.name.split('（')[0] }}</span>
-            <span v-if="/^R[123]$/.test(project.locks?.combatTier || '')">打戏 {{ project.locks.combatTier }}</span>
-          </button>
+          <div class="ds-topbar-brand">
+            <div class="ds-topbar-title-row">
+              <h2 class="ds-topbar-title">{{ project.title }}</h2>
+              <button type="button" class="ds-info-btn" title="查看项目设置与导演锁" aria-label="查看项目设置" @click="backToProjectHub('style')">
+                <IconInfoCircle :size="15" />
+              </button>
+            </div>
+            <small class="ds-topbar-sub">
+              Seedance {{ project.locks?.videoModel || '2.5' }} · {{ project.aspect_ratio }} · {{ project.locks?.visualBase || project.visual_form }}
+              <template v-if="/^R[123]$/.test(project.locks?.combatTier || '')"> · 打戏 {{ project.locks.combatTier }}</template>
+            </small>
+          </div>
         </div>
+
+        <nav class="ds-ep-pipeline-tabs ds-topbar-steps" aria-label="本集制作步骤">
+          <template v-for="(step, idx) in EPISODE_STEPS" :key="step.key">
+            <IconChevronRight v-if="idx" :size="14" class="ds-step-arrow" aria-hidden="true" />
+            <button
+              type="button"
+              class="drama-step-btn"
+              :class="{ 'is-active': episodeTab === step.key, 'is-done': activeStepDone[step.key] }"
+              :aria-current="episodeTab === step.key ? 'step' : undefined"
+              @click="episodeTab = step.key"
+            >
+              <span class="drama-step-num">{{ idx + 1 }}</span>{{ step.label }}
+              <small v-if="step.key === 'assets' && assets.length" class="drama-step-count" :title="`本集出场 ${activeEpisodeAssetIds.size} 个，全剧共 ${assets.length} 个`">{{ activeEpisodeAssetIds.size }}</small>
+              <small v-if="step.key === 'storyboards' && shots.length" class="drama-step-count">{{ shots.length }}</small>
+            </button>
+          </template>
+        </nav>
 
         <div class="drama-head-actions">
           <span class="ds-save-state" :class="`is-${saveState}`" role="status" aria-live="polite">
@@ -1431,308 +1754,147 @@ onMounted(() => {
             </template>
             <template v-else><IconCircleCheck :size="14" />已自动保存</template>
           </span>
-          <el-button
-            :type="navScope === 'style' ? 'primary' : ''"
-            :plain="navScope === 'style'"
-            @click="navScope = navScope === 'style' ? 'episode' : 'style'"
-          >
+          <el-button @click="backToProjectHub('style')">
             <IconSettings :size="15" />项目设置
           </el-button>
         </div>
       </header>
 
-      <div class="ds-studio-body">
-        <aside class="ds-rail" aria-label="分集">
-          <div class="ds-rail-head">
-            <span class="ds-rail-label">分集 <small>{{ episodes.length }}</small></span>
-            <button type="button" class="ds-rail-add" title="新增分集" aria-label="新增分集" @click="openAddEpisodeModal">
-              <IconPlus :size="15" />
-            </button>
-          </div>
-          <button
-            type="button"
-            class="ds-rail-plan"
-            :class="{ 'is-active': navScope === 'plan' }"
-            :aria-current="navScope === 'plan' ? 'true' : undefined"
-            @click="navScope = 'plan'"
-          >
-            <IconListNumbers :size="15" />
-            <span>全剧规划</span>
-            <small>{{ project.series_plan?.episodes?.length ? `${project.series_plan.episodes.length} 集` : '未规划' }}</small>
-          </button>
-          <div class="ds-ep-list">
-            <button
+      <div class="ds-ep-stage">
+        <!-- 非资产页多集时提供轻量分集切换条 -->
+        <div v-if="episodeTab !== 'assets' && episodes.length > 1" class="ds-ep-quick-bar">
+          <el-select :model-value="activeEpisodeId" size="small" class="ds-ep-select" @change="id => enterEpisode(id)">
+            <el-option
               v-for="ep in episodes"
               :key="ep.id"
-              type="button"
-              class="ds-ep-item"
-              :class="{ 'is-active': navScope === 'episode' && ep.id === activeEpisodeId }"
-              :aria-current="ep.id === activeEpisodeId ? 'true' : undefined"
-              @click="switchEpisode(ep.id)"
-            >
-              <div class="ds-ep-row">
-                <strong>EP{{ String(ep.ep_no).padStart(3, '0') }}</strong>
-                <span class="ds-ep-status" :class="{ 'is-done': episodeProgress(ep).done }">{{ episodeProgress(ep).label }}</span>
-              </div>
-              <span class="ds-ep-title">{{ ep.title || `第 ${ep.ep_no} 集` }}</span>
-              <span class="ds-ep-steps" :aria-label="episodeProgress(ep).summary">
-                <i v-for="(on, idx) in episodeProgress(ep).steps" :key="idx" :class="{ 'is-on': on }" />
-              </span>
-            </button>
-          </div>
-        </aside>
-
-        <div class="ds-main">
-          <!-- 全剧规划：主线与每集目标、钩子、断章 -->
-          <DramaSeriesPlanView
-            v-if="navScope === 'plan'"
-            :project="project"
-            :episodes="episodes"
-            :busy="busy.plan"
-            :busy-apply="busy.planApply"
-            @generate="generateSeriesPlan"
-            @apply="applySeriesPlan"
-            @open-episode="switchEpisode"
-          />
-
-          <!-- 项目设置：导演锁与画风 -->
-          <template v-else-if="navScope === 'style'">
-            <div class="ds-ep-pipeline-bar">
-              <strong class="ds-scope-title">项目设置</strong>
-              <span class="ds-muted-sub">导演锁和画风对所有分集生效</span>
-              <el-button v-if="activeEpisode" text class="ds-head-end" @click="navScope = 'episode'">
-                <IconArrowLeft :size="15" />回到 EP{{ String(activeEpisode.ep_no).padStart(3, '0') }}
-              </el-button>
-            </div>
-            <DramaStyleView
-              :project="project"
-              :director-cards="directorCards"
-              :busy-style="busy.style"
-              :busy-lookdev="imageBusy.has('lookdev')"
-              :visual-forms="VISUAL_FORMS"
-              :aspect-ratios="ASPECT_RATIOS"
-              :prompt-langs="PROMPT_LANGS"
-              :video-models="VIDEO_MODELS"
-              :segment-transitions="SEGMENT_TRANSITIONS"
-              :char-layouts="CHAR_LAYOUTS"
-              :scene-schemes="SCENE_SCHEMES"
-              :visual-bases="VISUAL_BASES"
-              :combat-tiers="COMBAT_TIERS"
-              @generate-style="generateStyle"
-              @save-style="saveStyle"
-              @select-card="(id, apply) => onSelectDirectorCard(id, project.locks, apply)"
-              @generate-lookdev="generateLookdevImage"
-              @upload-lookdev="handleUploadLookdev"
-              @copy="copyText"
-              @preview="openPreview"
+              :value="ep.id"
+              :label="`EP${String(ep.ep_no).padStart(3, '0')}: ${ep.title || `第 ${ep.ep_no} 集`}`"
             />
-          </template>
+          </el-select>
+        </div>
 
-          <!-- 单集四步：剧本 → 资产 → 分镜 → 投喂 -->
-          <template v-else-if="activeEpisode">
-            <div class="ds-ep-pipeline-bar">
-              <nav class="ds-ep-pipeline-tabs" aria-label="本集制作步骤">
-                <template v-for="(step, idx) in EPISODE_STEPS" :key="step.key">
-                  <span v-if="idx" class="drama-step-sep" aria-hidden="true" />
-                  <button
-                    type="button"
-                    class="drama-step-btn"
-                    :class="{ 'is-active': episodeTab === step.key, 'is-done': activeStepDone[step.key] }"
-                    :aria-current="episodeTab === step.key ? 'step' : undefined"
-                    @click="episodeTab = step.key"
-                  >
-                    <span class="drama-step-num">{{ idx + 1 }}</span>{{ step.label }}
-                    <small v-if="step.key === 'assets' && assets.length" class="drama-step-count" :title="`本集出场 ${activeEpisodeAssetIds.size} 个，全剧共 ${assets.length} 个`">{{ activeEpisodeAssetIds.size }}</small>
-                    <small v-if="step.key === 'storyboards' && shots.length" class="drama-step-count">{{ shots.length }}</small>
-                  </button>
-                </template>
-              </nav>
-            </div>
+        <DramaScriptView
+          v-if="episodeTab === 'script'"
+          :project="project"
+          :episode="activeEpisode"
+          :can-delete-episode="episodes.length > 1"
+          :busy="busy.script"
+          :plan-entry="activePlanEntry"
+          @open-plan="backToProjectHub('plan')"
+          @generate="generateScript"
+          @save="saveEpisode(false)"
+          @auto-fill="autoFillActiveEpisode"
+          @delete-episode="removeEpisode(activeEpisode)"
+        />
 
-            <DramaScriptView
-              v-if="episodeTab === 'script'"
-              :project="project"
-              :episode="activeEpisode"
-              :can-delete-episode="episodes.length > 1"
-              :busy="busy.script"
-              :plan-entry="activePlanEntry"
-              @open-plan="navScope = 'plan'"
-              @generate="generateScript"
-              @save="saveEpisode(false)"
-              @auto-fill="autoFillActiveEpisode"
-              @delete-episode="removeActiveEpisode"
-            />
+        <DramaAssetsView
+          v-else-if="episodeTab === 'assets'"
+          :project="project"
+          :assets="assets"
+          :episodes="episodes"
+          :active-episode-id="activeEpisodeId"
+          :busy-assets="busy.assets"
+          :busy-batch-assets="busy.batchAssets"
+          :busy-image-keys="busyImageKeys"
+          :assets-error="assetsError"
+          :initial-filter="assetFilter"
+          :episode-asset-ids="activeEpisodeAssetIds"
+          :episode-label="activeEpisodeCode"
+          @switch-episode="id => enterEpisode(id)"
+          @generate-assets="generateAssets"
+          @save-asset="saveAsset"
+          @save-and-regenerate="saveAndRegenerateAsset"
+          @delete-asset="deleteAsset"
+          @open-add="kind => { assetForm.kind = kind; assetDialogOpen = true }"
+          @generate-image="generateAssetImage"
+          @batch-images="batchGenerateMissingAssets"
+          @stop-batch-images="stopBatchAssets"
+          @upload-image="handleUploadAssetImage"
+          @copy="copyText"
+          @copy-wiring="copyWiringMarkdown"
+          @preview="openPreview"
+        />
 
-            <DramaAssetsView
-              v-else-if="episodeTab === 'assets'"
-              :project="project"
-              :assets="assets"
-              :busy-assets="busy.assets"
-              :busy-image-keys="busyImageKeys"
-              :assets-error="assetsError"
-              :initial-filter="assetFilter"
-              :episode-asset-ids="activeEpisodeAssetIds"
-              :episode-label="activeEpisodeCode"
-              @generate-assets="generateAssets"
-              @save-asset="saveAsset"
-              @delete-asset="deleteAsset"
-              @open-add="kind => { assetForm.kind = kind; assetDialogOpen = true }"
-              @generate-image="generateAssetImage"
-              @upload-image="handleUploadAssetImage"
-              @copy="copyText"
-              @copy-wiring="copyWiringMarkdown"
-              @preview="openPreview"
-            />
+        <DramaStoryboardsView
+          v-else-if="episodeTab === 'storyboards'"
+          :project="project"
+          :episode="activeEpisode"
+          :shots="shots"
+          :assets="assets"
+          :busy-storyboards="busy.storyboards"
+          :busy-batch-shots="busy.batchShots"
+          :busy-image-keys="busyImageKeys"
+          :busy-sheets="busy.sheets"
+          @generate-sheets="generateStoryboardSheets"
+          @generate-sheet-image="generateSheetImage"
+          @generate-storyboards="generateStoryboards"
+          @save-shot="saveShot"
+          @add-shot="addShot"
+          @delete-shot="deleteShot"
+          @generate-shot-image="generateShotImage"
+          @upload-shot-image="handleUploadShotImage"
+          @batch-shots="batchGenerateMissingShots"
+          @copy="copyText"
+          @preview="openPreview"
+        />
 
-            <DramaStoryboardsView
-              v-else-if="episodeTab === 'storyboards'"
-              :project="project"
-              :episode="activeEpisode"
-              :shots="shots"
-              :assets="assets"
-              :busy-storyboards="busy.storyboards"
-              :busy-batch-shots="busy.batchShots"
-              :busy-image-keys="busyImageKeys"
-              :busy-sheets="busy.sheets"
-              @generate-sheets="generateStoryboardSheets"
-              @generate-sheet-image="generateSheetImage"
-              @generate-storyboards="generateStoryboards"
-              @save-shot="saveShot"
-              @add-shot="addShot"
-              @delete-shot="deleteShot"
-              @generate-shot-image="generateShotImage"
-              @upload-shot-image="handleUploadShotImage"
-              @batch-shots="batchGenerateMissingShots"
-              @copy="copyText"
-              @preview="openPreview"
-            />
+        <DramaFeedView
+          v-else-if="episodeTab === 'feed'"
+          :project="project"
+          :episode="activeEpisode"
+          :check-result="checkResult"
+          :busy-feed="busy.feed"
+          :busy-check="busy.check"
+          :busy-canvas="busy.canvas"
+          :busy-fix="busy.fix"
+          @autofix-feed="autofixFeed"
+          @generate-feed="generateFeed"
+          @save-episode="saveEpisode(false)"
+          @run-check="runLaoliCheck"
+          @open-board="boardDialogOpen = true"
+          @download-board="downloadBoardHtml"
+          @export-docs="exportMarkdown"
+          @send-canvas="sendToCanvas"
+          @copy="copyText"
+        />
 
-            <DramaFeedView
-              v-else-if="episodeTab === 'feed'"
-              :project="project"
-              :episode="activeEpisode"
-              :check-result="checkResult"
-              :busy-feed="busy.feed"
-              :busy-check="busy.check"
-              :busy-canvas="busy.canvas"
-              :busy-fix="busy.fix"
-              @autofix-feed="autofixFeed"
-              @generate-feed="generateFeed"
-              @save-episode="saveEpisode(false)"
-              @run-check="runLaoliCheck"
-              @open-board="boardDialogOpen = true"
-              @download-board="downloadBoardHtml"
-              @export-docs="exportMarkdown"
-              @send-canvas="sendToCanvas"
-              @copy="copyText"
-            />
-
-            <div v-if="nextStep" class="ds-next-step">
-              <span>{{ nextStep.hint }}</span>
-              <el-button type="primary" plain @click="episodeTab = nextStep.key">
-                下一步：{{ nextStep.label }}<IconChevronRight :size="15" />
-              </el-button>
-            </div>
-          </template>
+        <div v-if="nextStep" class="ds-next-step">
+          <span>{{ nextStep.hint }}</span>
+          <el-button type="primary" plain @click="episodeTab = nextStep.key">
+            下一步：{{ nextStep.label }}<IconChevronRight :size="15" />
+          </el-button>
         </div>
       </div>
     </template>
 
-    <!-- ========== 弹窗：新建剧本项目 ========== -->
-    <AppDialog v-model="createOpen" title="新建剧本项目（漫剧老李 V8.2 全流程）" :width="680">
-      <div class="drama-wizard-tabs">
-        <button type="button" class="drama-wizard-tab" :class="{ 'is-active': createTab === 'novel' }" @click="createTab = 'novel'">
-          <IconBook :size="15" style="vertical-align:-2px;margin-right:4px" />小说改剧本
-        </button>
-        <button type="button" class="drama-wizard-tab" :class="{ 'is-active': createTab === 'idea' }" @click="createTab = 'idea'">
-          <IconSparkles :size="15" style="vertical-align:-2px;margin-right:4px" />灵感写剧本
-        </button>
-      </div>
-
-      <div class="drama-form-grid">
-        <template v-if="createTab === 'novel'">
-          <div class="drama-field is-full">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-              <label style="font-size:12.5px;font-weight:500;color:var(--color-muted)">选择小说（支持「本地阅读」已上传 TXT 与「小说创作」作品）</label>
-              <el-button size="small" plain :loading="uploadingTxt" @click="txtPicker?.click()">
-                <IconUpload :size="14" />直接上传 TXT / MD
-              </el-button>
-              <input ref="txtPicker" type="file" accept=".txt,.md,text/plain" hidden @change="uploadTxtToDrama" />
-            </div>
-            <el-select v-model="createForm.source_key" filterable placeholder="请选择或搜索小说" @change="onPickSource">
-              <el-option-group v-if="localBooks.length" :label="`本地已上传小说（本地阅读，${localBooks.length} 本）`">
-                <el-option v-for="b in localBooks" :key="`local:${b.id}`" :value="`local:${b.id}`" :label="`《${b.title}》（TXT · ${new Intl.NumberFormat('zh-CN').format(b.length || 0)} 字）`" />
-              </el-option-group>
-              <el-option-group v-if="novels.length" :label="`在线创作书架（${novels.length} 部）`">
-                <el-option v-for="n in novels" :key="`novel:${n.id}`" :value="`novel:${n.id}`" :label="`《${n.title}》（${n.genre || '小说'} · ${n.chapter_count || 0} 章）`" />
-              </el-option-group>
-            </el-select>
-          </div>
-          <div v-if="novelChapters.length" class="drama-field is-full">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-              <label style="font-size:12.5px;font-weight:500;color:var(--color-muted)">选择章节（共 {{ novelChapters.length }} 章）</label>
-              <div style="display:flex;gap:6px">
-                <el-button size="small" text @click="createForm.chapter_ids = novelChapters.slice(0, 1).map(c => c.id)">只选第1章</el-button>
-                <el-button v-if="novelChapters.length >= 3" size="small" text @click="createForm.chapter_ids = novelChapters.slice(0, 3).map(c => c.id)">选前3章</el-button>
-              </div>
-            </div>
-            <el-select v-model="createForm.chapter_ids" multiple filterable collapse-tags collapse-tags-tooltip placeholder="搜索并选择章节">
-              <el-option v-for="c in novelChapters" :key="c.id" :value="c.id" :label="`第 ${c.idx} 章 · ${c.title}${c.word_count ? `（${c.word_count}字）` : ''}`" />
-            </el-select>
-          </div>
-        </template>
-
-        <div class="drama-field is-full">
-          <label>剧本项目名称</label>
-          <el-input v-model="createForm.title" placeholder="如：重生高三 · 3D漫剧" />
-        </div>
-        <div v-if="createTab === 'idea'" class="drama-field is-full">
-          <label>故事灵感 / 梗概</label>
-          <el-input v-model="createForm.idea_text" type="textarea" :rows="3" placeholder="写下一句话创意、人物矛盾或分场想法…" />
-        </div>
-
-        <div class="drama-field">
-          <label>导演风格卡</label>
-          <el-select v-model="createForm.locks.directorCardId" @change="id => onSelectDirectorCard(id, createForm.locks, false)">
-            <el-option v-for="card in directorCards" :key="card.id" :value="card.id" :label="`${card.name}（${card.base}）`" />
-          </el-select>
-        </div>
-        <div class="drama-field">
-          <label>场景工程方案</label>
-          <el-select v-model="createForm.locks.sceneScheme">
-            <el-option label="二合一方案C++（45°等轴测空间站位）" value="二合一方案C++" />
-            <el-option label="双图方案C+（左全景+右四向五宫格）" value="双图方案C+" />
-          </el-select>
-        </div>
-        <div class="drama-field">
-          <label>视频模型版本</label>
-          <el-select v-model="createForm.locks.videoModel">
-            <el-option v-for="m in VIDEO_MODELS" :key="m.value" :value="m.value" :label="m.label" />
-          </el-select>
-        </div>
-        <div class="drama-field">
-          <label>画幅比例</label>
-          <el-select v-model="createForm.aspect_ratio">
-            <el-option v-for="r in ASPECT_RATIOS" :key="r.value" :value="r.value" :label="r.label" />
-          </el-select>
-        </div>
-        <div class="drama-field">
-          <label>角色资产板式</label>
-          <el-select v-model="createForm.locks.charLayout">
-            <el-option v-for="c in CHAR_LAYOUTS" :key="c" :value="c" :label="c" />
-          </el-select>
-        </div>
-        <div class="drama-field">
-          <label>单集目标时长（秒，可选）</label>
-          <el-input-number v-model="createForm.target_seconds" :min="15" :max="600" :step="15" :value-on-clear="null" placeholder="留空按剧情自然展开" style="width:100%" />
-        </div>
-      </div>
-
-      <template #footer>
-        <el-button @click="createOpen = false">取消</el-button>
-        <el-button type="primary" :loading="creating" @click="submitCreateProject">创建并进入剧本工坊</el-button>
-      </template>
-    </AppDialog>
+    <!-- ========== 弹窗：新建剧本项目（两步向导） ========== -->
+    <DramaCreateDialog
+      v-model="createOpen"
+      v-model:create-tab="createTab"
+      :create-form="createForm"
+      :novels="novels"
+      :local-books="localBooks"
+      :novel-chapters="novelChapters"
+      :director-cards="directorCards"
+      :visual-bases="VISUAL_BASES"
+      :aspect-ratios="ASPECT_RATIOS"
+      :video-models="VIDEO_MODELS"
+      :char-layouts="CHAR_LAYOUTS"
+      :preview-busy-ids="previewBusyIds"
+      :batch-preview="batchPreview"
+      :creating="creating"
+      :uploading-txt="uploadingTxt"
+      @pick-source="onPickSource"
+      @upload-txt="uploadTxtToDrama"
+      @select-card="id => onSelectDirectorCard(id, createForm.locks, false)"
+      @generate-preview="generateStylePreview"
+      @batch-generate="startBatchStylePreviews"
+      @stop-batch="stopBatchStylePreviews"
+      @upload-preview="uploadStylePreview"
+      @preview-image="openPreview"
+      @delete-custom="deleteCustomStyleCard"
+      @submit="submitCreateProject"
+    />
 
     <!-- ========== 弹窗：新增分集 ========== -->
     <AppDialog v-model="epDialogOpen" title="新增分集" :width="560">
@@ -1801,11 +1963,11 @@ onMounted(() => {
     </AppDialog>
 
     <!-- ========== 弹窗：大图预览 & 离线看板 ========== -->
-    <AppDialog v-model="previewOpen" title="查看图片" :width="900">
-      <img :src="previewUrl" alt="预览图" style="width:100%;max-height:78vh;object-fit:contain;display:block;margin:auto;border-radius:8px" />
+    <AppDialog v-model="previewOpen" title="查看图片" width="min(1280px, calc(100vw - 48px))" expandable class="ds-preview-dialog">
+      <img :src="previewUrl" alt="预览图" class="ds-preview-img" />
     </AppDialog>
 
-    <AppDialog v-model="boardDialogOpen" title="漫剧老李 · 离线 HTML 分镜看板" :width="1120">
+    <AppDialog v-model="boardDialogOpen" title="漫剧老李 · 离线 HTML 分镜看板" width="min(1480px, calc(100vw - 48px))" expandable class="ds-board-dialog">
       <iframe v-if="boardDialogOpen && boardUrl" :src="boardUrl" class="drama-board-frame" title="离线分镜看板" />
       <template #footer>
         <el-button @click="downloadBoardHtml"><IconDownload :size="15" />下载离线 HTML</el-button>

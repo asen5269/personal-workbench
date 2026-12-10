@@ -12,7 +12,7 @@ const {input,quality,busy,result,error}=toRefs(mediaParserState)
 const records=ref([]),historyLoading=ref(false),selected=ref(null),historyVisible=ref(true),drawer=ref(false),expired=ref(false),opening=ref(false)
 const workspace=ref(null)
 async function toggleHistory(){if(matchMedia('(max-width:850px)').matches){drawer.value=true;return}const area=workspace.value?.querySelector('.parser-results-area'),before=area?.getBoundingClientRect();historyVisible.value=!historyVisible.value;await nextTick();if(before&&!matchMedia('(prefers-reduced-motion:reduce)').matches){const after=area.getBoundingClientRect(),style=getComputedStyle(document.documentElement);area.animate([{transform:`translateX(${before.x-after.x}px)`,opacity:.65},{transform:'none',opacity:1}],{duration:parseFloat(style.getPropertyValue('--duration')),easing:style.getPropertyValue('--ease').trim()})}}
-async function api(url,options){const r=await fetch(url,options),data=await r.json();if(!r.ok)throw Error(data.error||'操作失败');return data}
+async function api(url,options){const r=await fetch(url,options),data=await r.json().catch(()=>null);if(!r.ok)throw Error(data?.error||(r.status>=500?'本地服务暂未就绪，请稍后重试':'操作失败'));if(!data)throw Error('服务返回数据格式异常，请稍后重试');return data}
 async function loadHistory(){historyLoading.value=true;try{records.value=await api('/api/parse-history')}catch(e){ElMessage.error(e.message)}finally{historyLoading.value=false}}
 // 记住当前查看的解析记录：刷新页面后自动恢复（含已保存的字幕），否则只剩一个空白页，看起来像是都丢了
 const LAST_KEY='workbench-parser-last'

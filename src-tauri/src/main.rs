@@ -49,6 +49,18 @@ const DESKTOP_SCRIPT: &str = "window.__WORKBENCH_DESKTOP__=true;document.documen
 #[cfg(not(target_os = "macos"))]
 const DESKTOP_SCRIPT: &str = "window.__WORKBENCH_DESKTOP__=true;";
 
+fn grant_picker_access(app: &tauri::AppHandle, address: &str) -> tauri::Result<()> {
+    let origin = format!("{address}/*");
+    let local = cfg!(debug_assertions) && app.config().build.dev_url.is_some();
+    app.add_capability(
+        tauri::ipc::CapabilityBuilder::new("picker-main")
+            .local(local)
+            .window("main")
+            .remote(origin)
+            .permission("allow-picker"),
+    )
+}
+
 #[tauri::command]
 fn pick_media_files(window: tauri::Window, kind: String, multiple: bool) -> Vec<String> {
     let mut dialog = rfd::FileDialog::new().set_parent(&window);
@@ -220,6 +232,7 @@ fn main() {
             };
             island::grant_access(app.handle(), &address)?;
             pet::grant_access(app.handle(), &address)?;
+            grant_picker_access(app.handle(), &address)?;
             let main = tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
