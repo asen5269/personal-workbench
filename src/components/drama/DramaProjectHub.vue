@@ -48,6 +48,11 @@ const totalShots = computed(() => props.episodes.reduce((s, e) => s + (Number(e.
 const totalFrames = computed(() => props.episodes.reduce((s, e) => s + (Number(e.frame_count) || 0), 0))
 const readyAssets = computed(() => props.assets.filter(a => Boolean(a.image_url)).length)
 const planCount = computed(() => props.project.series_plan?.episodes?.length || 0)
+const videoModelName = computed(() => {
+  const val = props.project.locks?.videoModel || '2.5'
+  const found = props.videoModels.find(m => m.value === val)
+  return found?.name || `Seedance ${val}`
+})
 
 function epWordCount(ep) {
   return String(ep.script_md || '').replace(/\s+/g, '').length
@@ -65,7 +70,7 @@ function epWordCount(ep) {
         <div class="ds-topbar-brand">
           <h2 class="ds-topbar-title">{{ project.title }}</h2>
           <small class="ds-topbar-sub">
-            Seedance {{ project.locks?.videoModel || '2.5' }} · {{ project.aspect_ratio }} · {{ project.locks?.visualBase || project.visual_form }}
+            {{ videoModelName }} · {{ project.aspect_ratio }} · {{ project.locks?.visualBase || project.visual_form }}
             <template v-if="activeDirectorCard"> · {{ activeDirectorCard.name.split('（')[0] }}</template>
           </small>
         </div>

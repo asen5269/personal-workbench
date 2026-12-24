@@ -25,7 +25,14 @@
 - **选择 / 平移**：工具条里切换“选择”（拖动框选，触控板双指或滚轮平移）和“抓手”（拖动平移）。也可随时**按住空格键**临时切换为抓手拖拽平移视口。双指捏合或 ⌘（Ctrl）加滚轮缩放。
 - **网格吸附与对齐**：左下角工具栏支持开启/关闭 20px 网格吸附（状态本地记住）。当多选（≥ 2 张）卡片时，顶部浮出快速对齐工具栏（支持左对齐、顶部对齐、横向等间距排列）。
 - **连线与重连**：从卡片右边的圆点拖到另一张卡片左边的圆点。已有的连线可以直接拖拽两端锚点重新绑定目标。不能连自己，不能连成环。
-- **选中卡片**：上方浮出操作条（图片卡：放大、下载、以此再生成、做成视频；文本卡：换颜色）。“以此再生成”“做成视频”会在右边接出一张新卡并连好线。
+  - **选中卡片**：上方浮出操作条（图片卡：放大、**标点改图（Mark）**、**精修/抠图（涂抹重绘 / 抠透明 / 智能扩图 / 2× 高清放大）**、下载、以此再生成、做成视频；文本卡：换颜色；所有卡片均带“问 Agent”快捷按钮）。多选卡片支持 `⌘G` 一键打分组框。
+- **Agent 创作模式（⌘J）**：点击右上角「Agent」按钮或按 `⌘J`（`Ctrl+J`）展开右侧 AI 创作搭档抽屉（支持左边框拖拽调宽，收起时对纯手动画布零性能干扰）：
+  - **创意审片、标点局部改图与双向联动**：画布选中的卡片自动挂载到输入框上方（默认开启 `sharp` 本机缩略图识图，单轮最多附带 4 张）；支持在图片上点击打点（`①②③`）或拖拽框选区域，后端通过 `sharp` 自动叠绘高对比编号标记供视觉模型精准改图；输入 `@` 可在三级面板中引用画布节点、AI 资产库与短剧项目资产；输入框底栏内置「技能」快捷菜单（多比例延展、角色三视图、四镜头故事板、反推换风格、多模型 AB 对比、局部精修）。
+  - **视觉化画风记忆（Visual Style Kit）与会话增量压缩**：
+    - 每张画布独立维护跨会话全局画风记忆（文字设定 + 最多 3 张全局风格/角色参考图 + 最多 6 色主色板 Hex），支持从短剧一键导入 `style_bible`，也支持点击 **「从对话提炼」** 自动提取本会话敲定的长期设定并与既有记忆冲突合并（预览确认后保存）。
+    - 长对话采用 **锚定式增量压缩（Anchored Iterative Compaction）**：未压缩窗口超过高水位（`14` 条或 `10,000` 字）时，在回复完成后零延迟增量压缩早期片段并保留最近 `6` 条原文，固定保留「创作目标 / 已否决项 / 精确节点与素材 ID / 当前进度」四节摘要，并钉在静态前缀保护 Prompt Cache 命中率；顶栏随时可查看 Token 占用、一键手动压缩或编辑摘要。
+  - **逐步向导选择框、方案卡行内改参、点击确认再生成与审片闭环**：面对模糊创意或调整方向时，Agent 弹出逐步向导式选择框（每次 1 题、每题末尾附带第 5 项「其他（自己输入）」）；敲定后输出方案卡并支持铺卡前行内微调提示词、比例、清晰度、张数与模型（支持多模型 AB 并排对比）。**前后端双保险硬锁绝不自动触发付费生图/生视频**；出图完成后方案卡自带「审图找问题 / 多视角衍生 / 转 8s 视频」一键闭环。
+  - **单步原子撤销、自动套分组框与反向定位**：Agent 一次铺入 ≥2 张卡片时自动套上带标题的区域分组框，与全部卡片连线合并为 1 步撤销历史（按一次 `⌘Z` 整体回退）；点击方案卡中的卡片条目可平滑聚焦并高亮画布对应节点，实时显示排队与生成进度。
 - **导出**：右键菜单支持“导出画布 (JSON)”，方便将工作流配置持久化保存到本地文件或分享。
 - **快捷键指南**：按 `?` 或点击左下角问号按钮随时弹出快捷键指南。快捷键包括：⌘Z / ⇧⌘Z 撤销重做，⌘C / ⌘V 复制粘贴（粘贴会保留卡片之间的连线），⌘D 创建副本，⌘A 全选，Backspace / Delete 删除，⌘↵ 运行，Space + 拖动 平移。
 - **撤销**：最多 100 步。停止操作约 0.6 秒算一步，同时自动存盘。
@@ -48,11 +55,32 @@
 | `PUT /api/canvases/:id` | 保存，不存在则创建；整份覆盖。请求体 ≤ 16MB |
 | `DELETE /api/canvases/:id` | 删除画布，并清理只被它引用的上传图片 |
 | `POST /api/canvases/assets` | 上传图片，`{ dataUrl }` → `{ name, url }`；按文件头判断格式，≤ 10MB |
+| `POST /api/canvases/assets/upscale` | 本地零成本 `sharp` Lanczos3 2×~3× 锐化放大，返回新资产引用 |
+| `POST /api/canvases/assets/chroma-cutout` | 本地零成本纯色背景泛洪扣透明 PNG，返回新资产引用 |
 | `GET /api/canvases/assets/:name` | 读取上传的图片 |
 
 保存时后端只保留认识的字段：不认识的卡片类型、非法坐标会被拒绝，两端卡片不存在的连线会被丢弃，图片卡和视频卡的参数越界时回到默认值。生成本身不经过这个模块，前端直接用 `/api/images/generate`、`/api/videos/generate` 这些现有接口。
 
-前端：`src/pages/CanvasListPage.vue`（画布列表页）、`src/pages/CanvasPage.vue`（画布、保存撤销、快捷键、菜单）、`src/state/canvas-run.js`（生成流程：收集上游、调用接口、轮询、恢复）、`src/state/canvas.js`（接口封装与卡片定义）、`src/components/canvas/`（四种卡片和浮动工具）。
+前端：`src/pages/CanvasListPage.vue`（画布列表页）、`src/pages/CanvasPage.vue`（画布、保存撤销、快捷键、菜单、Agent 原子落卡事务）、`src/state/canvas-run.js`（生成流程：收集上游、调用接口、轮询、恢复）、`src/state/canvas.js`（接口封装与卡片定义）、`src/state/canvas-agent.js`（Agent 三层上下文预算裁剪、SSE 流式消费与无重叠拓扑排布）、`src/components/canvas/`（四种卡片、浮动工具、Agent 抽屉与方案卡）。
+
+### Agent 创作模式接口
+
+模块：`server/lib/canvas-agent.js`，独立表 `canvas_agent_memory`、`canvas_agent_sessions`、`canvas_agent_messages`（不侵入 `canvases.data`，删除画布时级联清理）。
+
+| 方法与路径 | 说明 |
+|---|---|
+| `GET /api/canvases/:id/agent/state` | 读取画风记忆、会话列表与当前会话消息 |
+| `PUT /api/canvases/:id/agent/memory` | 保存画布级全局画风记忆 |
+| `POST /api/canvases/:id/agent/sessions` | 新建 Agent 对话会话 |
+| `PUT /api/canvases/:id/agent/sessions/:sessionId` | 重命名或切换会话模式（`brainstorm` / `agent`） |
+| `DELETE /api/canvases/:id/agent/sessions/:sessionId` | 删除指定会话及关联消息 |
+| `GET /api/canvases/:id/agent/sessions/:sessionId/messages` | 获取指定会话的消息记录与上下文压缩统计 |
+| `PUT /api/canvases/:id/agent/sessions/:sessionId/summary` | 手动编辑或清空本会话的锚定压缩摘要 |
+| `POST /api/canvases/:id/agent/sessions/:sessionId/compact` | 手动触发增量锚定会话压缩 |
+| `POST /api/canvases/:id/agent/sessions/:sessionId/extract-memory` | 从当前对话提炼持久画风记忆并与现有 Memory 冲突合并 |
+| `PATCH /api/canvases/:id/agent/messages/:msgId/plan-state` | 持久化方案卡应用状态与 `tempId → realNodeId` 映射 |
+| `PATCH /api/canvases/:id/agent/messages/:msgId/choice-state` | 持久化交互式选择卡已作答状态与选中项 |
+| `POST /api/canvases/:id/agent/chat` | SSE 流式对话（含流式围栏解析、识图缩略 LRU、识图失败自动纯文本降级与取消透传） |
 
 ## 数据与备份
 

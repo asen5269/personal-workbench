@@ -110,7 +110,7 @@ onMounted(() => {
         @toggle-menu="toggleMenu"
         @select-domain="selectDomain"
       />
-      <main :class="{ 'is-canvas-main': route.name === 'canvas-editor', 'is-media-main': activeDomain.id === 'media-master' || route.name === 'knowledge' }">
+      <main :class="{ 'is-canvas-main': route.name === 'canvas-editor' || route.name === 'agent-studio', 'is-media-main': activeDomain.id === 'media-master' || route.name === 'knowledge' }">
         <router-view v-slot="{ Component, route: current }">
           <component :is="Component" v-on="current.name === 'overview' ? { navigate: go } : {}" />
         </router-view>

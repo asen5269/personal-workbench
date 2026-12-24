@@ -8,12 +8,13 @@ const props = defineProps({
   modelValue: { type: [String, Number], default: '8' },
   min: { type: Number, default: 1 },
   max: { type: Number, default: 15 },
+  n: { type: Number, default: 1 },
 })
-const emit = defineEmits(['update:modelValue'])
+const emit = defineEmits(['update:modelValue', 'update:n'])
 
 const open = ref(false), below = ref(false), root = ref(null), trackRef = ref(null)
 const close = () => { open.value = false }
-const POP_HEIGHT = 128
+const POP_HEIGHT = 196
 
 const clamp = v => {
   const n = Math.round(Number(v))
@@ -79,10 +80,10 @@ function commitDraft() {
       :class="{ 'is-open': open }"
       :aria-expanded="open"
       aria-haspopup="dialog"
-      aria-label="选择视频生成时长"
+      aria-label="选择视频生成时长和数量"
       @click="toggle"
     >
-      <span>{{ current }}s</span>
+      <span>{{ current }}s<template v-if="n > 1"> · {{ n }} 条</template></span>
       <IconChevronDown :size="14" />
     </button>
 
@@ -135,6 +136,11 @@ function commitDraft() {
             />
             <span>s</span>
           </label>
+        </div>
+
+        <p class="canvas-size-title">选择生成数量</p>
+        <div class="canvas-size-tiers" role="radiogroup" aria-label="选择生成数量">
+          <button v-for="count in 4" :key="count" type="button" role="radio" :aria-checked="count === n" :class="{ active: count === n }" @click="emit('update:n', count)">{{ count }}</button>
         </div>
       </div>
     </Transition>

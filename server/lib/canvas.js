@@ -11,11 +11,12 @@ import { mkdirSync } from 'node:fs'
 import { writeFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import sharp from 'sharp'
 import { dataDirectory } from './app-paths.js'
 import { sendFile, sniffImage } from './send-file.js'
 import { badRequest } from './http-error.js'
 
-export const NODE_TYPES = ['text', 'image', 'video', 'note']
+export const NODE_TYPES = ['text', 'image', 'video', 'note', 'group']
 export const MAX_NODES = 2000
 export const MAX_EDGES = 5000
 export const MAX_RESULTS = 30
@@ -35,12 +36,61 @@ function cleanImageData(raw) {
   const results = (Array.isArray(raw.results) ? raw.results : legacy).slice(0, MAX_RESULTS)
     .map(r => {
       const name = text(r?.name, 200).trim()
-      return { source: pick(r?.source, ['ai', 'asset', 'library'], 'ai'), ref: text(r?.ref, 80), ...(name ? { name } : {}) }
+      const batch = text(r?.batch, 40).trim()
+      return {
+        source: pick(r?.source, ['ai', 'asset', 'library'], 'ai'),
+        ref: text(r?.ref, 80),
+        ...(name ? { name } : {}),
+        ...(batch ? { batch } : {}),
+      }
     }).filter(r => r.ref)
+  const view = pick(raw.view, ['grid', 'single'], '')
+  const modelId = text(raw.modelId, 80)
   return {
     prompt: text(raw.prompt, 32000), ratio: typeof raw.ratio === 'string' && RATIO.test(raw.ratio) ? raw.ratio : 'auto',
     tier: pick(raw.tier, ['1k', '2k', '4k'], '1k'), n: int(raw.n, 1, 4, 1),
     results, active: int(raw.active, 0, Math.max(0, results.length - 1), 0), jobId: text(raw.jobId, 64),
+    ...(view ? { view } : {}),
+    ...(raw.editSelf ? { editSelf: true } : {}),
+    ...(modelId ? { modelId } : {}),
+  }
+}
+
+// 视频卡：提示词、分辨率、时长、生成数量，加上多版本视频结果列表与批次映射。兼容只有单个 videoId 的旧格式。
+function cleanVideoData(raw) {
+  const legacyId = text(raw.videoId, 64).trim()
+  const rawList = Array.isArray(raw.results) ? raw.results : (legacyId ? [legacyId] : [])
+  const seen = new Set()
+  const results = []
+  for (const item of rawList) {
+    const id = text(typeof item === 'string' ? item : item?.id, 64).trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    results.push(id)
+    if (results.length >= MAX_RESULTS) break
+  }
+  const batches = {}
+  if (raw.batches && typeof raw.batches === 'object') {
+    for (const id of results) {
+      const b = text(raw.batches[id], 40).trim()
+      if (b) batches[id] = b
+    }
+  }
+  const active = int(raw.active, 0, Math.max(0, results.length - 1), 0)
+  const videoId = results[active] || legacyId
+  const view = pick(raw.view, ['grid', 'single'], '')
+  const modelId = text(raw.modelId, 80)
+  return {
+    prompt: text(raw.prompt, 32000),
+    size: typeof raw.size === 'string' && VIDEO_SIZE.test(raw.size) ? raw.size : '1280x720',
+    seconds: typeof raw.seconds === 'string' && SECONDS.test(raw.seconds) ? raw.seconds : '8',
+    n: int(raw.n, 1, 4, 1),
+    videoId,
+    results,
+    active,
+    ...(Object.keys(batches).length ? { batches } : {}),
+    ...(view ? { view } : {}),
+    ...(modelId ? { modelId } : {}),
   }
 }
 
@@ -54,7 +104,8 @@ function cleanNode(node) {
   // 每种卡片只保留自己用到的字段，其余丢弃
   const base = node.type === 'text' ? { text: text(raw.text, 20000), color: text(raw.color, 16) }
     : node.type === 'image' ? cleanImageData(raw)
-    : node.type === 'video' ? { prompt: text(raw.prompt, 32000), size: typeof raw.size === 'string' && VIDEO_SIZE.test(raw.size) ? raw.size : '1280x720', seconds: typeof raw.seconds === 'string' && SECONDS.test(raw.seconds) ? raw.seconds : '8', videoId: text(raw.videoId, 64) }
+    : node.type === 'video' ? cleanVideoData(raw)
+    : node.type === 'group' ? { title: text(raw.title, 120), color: text(raw.color, 16) }
     : { noteId: text(raw.noteId, 80), title: text(raw.title, 200) }
   const data = label ? { ...base, label } : base
   return { id: node.id, type: node.type, position: { x: node.position.x, y: node.position.y }, width: size(node.width), height: size(node.height), data }
@@ -128,6 +179,11 @@ export function registerCanvas(app, db, { directory = join(dataDirectory, 'canva
   })
 
   app.delete('/api/canvases/:id', async req => {
+    try {
+      db.prepare('DELETE FROM canvas_agent_messages WHERE session_id IN (SELECT id FROM canvas_agent_sessions WHERE canvas_id=?)').run(req.params.id)
+      db.prepare('DELETE FROM canvas_agent_sessions WHERE canvas_id=?').run(req.params.id)
+      db.prepare('DELETE FROM canvas_agent_memory WHERE canvas_id=?').run(req.params.id)
+    } catch { /* Agent 表未初始化时忽略，兼容独立挂载 registerCanvas 的单测 */ }
     const row = db.prepare('SELECT data FROM canvases WHERE id=?').get(req.params.id)
     if (!row) return { deleted: 0 }
     db.prepare('DELETE FROM canvases WHERE id=?').run(req.params.id)
@@ -153,5 +209,100 @@ export function registerCanvas(app, db, { directory = join(dataDirectory, 'canva
     if (!ASSET_NAME.test(req.params.name)) return reply.code(404).send({ error: '图片不存在' })
     const ext = req.params.name.split('.').pop()
     return sendFile(req, reply, join(directory, req.params.name), { type: { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' }[ext], downloadName: req.params.name, missing: '图片文件已经不存在' })
+  })
+
+  // P2 本地零成本 2× 高清放大（sharp Lanczos3 + 锐化）
+  app.post('/api/canvases/assets/upscale', { bodyLimit: 16 * 1024 * 1024 }, async req => {
+    const match = typeof req.body?.dataUrl === 'string' && req.body.dataUrl.match(/^data:image\/[a-z+.-]+;base64,([A-Za-z0-9+/=]+)$/)
+    if (!match) throw badRequest('请提供 PNG、JPEG 或 WebP 图片')
+    const buffer = Buffer.from(match[1], 'base64')
+    if (buffer.length > MAX_ASSET_BYTES) throw badRequest('图片不能超过 10MB')
+    if (!sniffImage(buffer)) throw badRequest('只支持 PNG、JPEG、WebP 图片')
+    const scale = Math.min(3, Math.max(1.5, Number(req.body?.scale) || 2))
+    const meta = await sharp(buffer).rotate().metadata()
+    const srcW = meta.width || 512
+    const srcH = meta.height || 512
+    const maxEdge = 4096
+    const factor = Math.min(scale, maxEdge / Math.max(srcW, srcH))
+    const targetW = Math.max(srcW, Math.round(srcW * factor))
+    const targetH = Math.max(srcH, Math.round(srcH * factor))
+    const outBuf = await sharp(buffer)
+      .rotate()
+      .resize({ width: targetW, height: targetH, kernel: sharp.kernel.lanczos3, fit: 'fill' })
+      .sharpen({ sigma: 0.9 })
+      .png({ compressionLevel: 7 })
+      .toBuffer()
+    const name = `${randomUUID()}.png`
+    await writeFile(join(directory, name), outBuf)
+    return { name, url: `/api/canvases/assets/${name}`, width: targetW, height: targetH }
+  })
+
+  // P2 本地零成本纯色背景一键抠透明 PNG（四角采样 + 边缘泛洪扣透明 + 羽化）
+  app.post('/api/canvases/assets/chroma-cutout', { bodyLimit: 16 * 1024 * 1024 }, async req => {
+    const match = typeof req.body?.dataUrl === 'string' && req.body.dataUrl.match(/^data:image\/[a-z+.-]+;base64,([A-Za-z0-9+/=]+)$/)
+    if (!match) throw badRequest('请提供 PNG、JPEG 或 WebP 图片')
+    const buffer = Buffer.from(match[1], 'base64')
+    if (buffer.length > MAX_ASSET_BYTES) throw badRequest('图片不能超过 10MB')
+    if (!sniffImage(buffer)) throw badRequest('只支持 PNG、JPEG、WebP 图片')
+    const tol = Math.min(90, Math.max(8, Number(req.body?.tolerance) || 30))
+    const { data, info } = await sharp(buffer).rotate().ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+    const { width: w, height: h } = info
+    const px = new Uint8Array(data)
+    // 采样四角像素均值作为背景基准色
+    const corners = [0, w - 1, (h - 1) * w, (h - 1) * w + (w - 1)]
+    let br = 0, bg = 0, bb = 0
+    for (const c of corners) {
+      br += px[c * 4]
+      bg += px[c * 4 + 1]
+      bb += px[c * 4 + 2]
+    }
+    br /= 4; bg /= 4; bb /= 4
+    const tolSq = tol * tol * 3
+    const softSq = (tol + 16) * (tol + 16) * 3
+    const visited = new Uint8Array(w * h)
+    const queue = new Int32Array(w * h)
+    let head = 0, tail = 0
+    const colorDistSq = idx => {
+      const dr = px[idx * 4] - br
+      const dg = px[idx * 4 + 1] - bg
+      const db = px[idx * 4 + 2] - bb
+      return dr * dr + dg * dg + db * db
+    }
+    const pushIfBg = idx => {
+      if (visited[idx]) return
+      const d = colorDistSq(idx)
+      if (d <= tolSq) {
+        visited[idx] = 1
+        px[idx * 4 + 3] = 0
+        queue[tail++] = idx
+      } else if (d <= softSq) {
+        visited[idx] = 1
+        const ratio = (d - tolSq) / Math.max(1, softSq - tolSq)
+        px[idx * 4 + 3] = Math.round(px[idx * 4 + 3] * ratio)
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      pushIfBg(x)
+      pushIfBg((h - 1) * w + x)
+    }
+    for (let y = 0; y < h; y++) {
+      pushIfBg(y * w)
+      pushIfBg(y * w + (w - 1))
+    }
+    while (head < tail) {
+      const cur = queue[head++]
+      const x = cur % w
+      const y = (cur - x) / w
+      if (x > 0) pushIfBg(cur - 1)
+      if (x + 1 < w) pushIfBg(cur + 1)
+      if (y > 0) pushIfBg(cur - w)
+      if (y + 1 < h) pushIfBg(cur + w)
+    }
+    const outBuf = await sharp(px, { raw: { width: w, height: h, channels: 4 } })
+      .png({ compressionLevel: 7 })
+      .toBuffer()
+    const name = `${randomUUID()}.png`
+    await writeFile(join(directory, name), outBuf)
+    return { name, url: `/api/canvases/assets/${name}`, width: w, height: h }
   })
 }

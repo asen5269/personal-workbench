@@ -1,10 +1,10 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { IconUpload, IconTrash, IconRefresh, IconPackageImport, IconCircleCheck, IconCircleDashed, IconCloudDownload } from '@tabler/icons-vue'
+import { ElMessage, ElMessageBox, ElProgress } from 'element-plus'
+import { IconUpload, IconTrash, IconRefresh, IconPackageImport, IconCircleCheck, IconCircleDashed, IconCloudDownload, IconCpu } from '@tabler/icons-vue'
 
 const engines = ref([]), packs = ref([]), dropDirectory = ref(''), loading = ref(true), problem = ref(''), busy = ref(''), progress = ref(0), fileInput = ref(null)
-const sources = { imported: '已导入', bundled: '安装时已装', system: '使用本机已安装' }
+const sources = { imported: '已导入', bundled: '随应用安装', system: '本机已安装' }
 
 async function api(url, options) {
   const response = await fetch(url, options)
@@ -22,7 +22,6 @@ async function load() {
 onMounted(async () => { await load(); const { job } = await api('/api/engines/download').catch(() => ({})); if (job && ['downloading', 'verifying', 'installing'].includes(job.state)) { dl.value = job; poll() } })
 onBeforeUnmount(() => clearTimeout(timer))
 
-// ── 在线下载：只在点击时联网；下载、校验、安装都在后台完成，这里轮询进度 ──
 const remote = ref(null), remoteError = ref(''), checking = ref(false), dl = ref(null)
 let timer = 0
 const active = computed(() => !!dl.value && ['downloading', 'verifying', 'installing'].includes(dl.value.state))
@@ -54,7 +53,6 @@ const stage = job => job.state === 'downloading' ? `下载中 ${percent(job)}%�
 const size = bytes => bytes >= 1024 ** 3 ? (bytes / 1024 ** 3).toFixed(1) + ' GB' : Math.max(1, Math.round(bytes / 1024 ** 2)) + ' MB'
 const used = computed(() => engines.value.reduce((sum, e) => sum + (e.size || 0), 0))
 const ready = computed(() => engines.value.filter(e => e.source).length)
-// 扫描到、且尚未装上同版本的引擎包
 const pending = computed(() => packs.value.filter(p => !p.error && !p.current))
 
 async function run(name, job) {
@@ -78,7 +76,6 @@ const installAll = () => run('all', async () => {
 })
 
 function pick() { fileInput.value.value = ''; fileInput.value.click() }
-// 用 XHR 才能拿到上传进度；引擎包可能有几百 MB
 const upload = event => run('upload', async () => {
   const file = event.target.files?.[0]
   if (!file) return
@@ -105,13 +102,16 @@ const remove = engine => run('remove:' + engine.id, async () => {
 </script>
 
 <template>
-  <div class="engine-settings">
-    <div class="settings-panel">
-      <div class="settings-panel-text">
-        <strong>离线引擎包</strong>
-        <span>文档、音视频和 PDF 转换引擎体积较大，不随核心程序安装。可以在线下载安装（仅在你点击时联网，下载后校验），也可以把 <code>.wbpack</code> 引擎包放到安装包旁的 engines 文件夹或下方目录后刷新，或直接选择文件导入，全程无需联网。</span>
+  <div class="stg-stack">
+    <div class="stg-banner is-column">
+      <div class="stg-banner-top">
+        <span class="stg-banner-icon" aria-hidden="true"><IconCpu :size="20" /></span>
+        <div class="stg-banner-text">
+          <strong>离线引擎包管理</strong>
+          <span>文档、音视频与 PDF 转换引擎体积较大，不随核心程序安装。可点击在线下载（下载后自动校验），或将 <code>.wbpack</code> 引擎包放入目录后刷新 / 手动导入。</span>
+        </div>
       </div>
-      <div class="settings-panel-actions">
+      <div class="stg-banner-actions">
         <el-button type="primary" :loading="checking" :disabled="!!busy || active" @click="checkOnline"><IconCloudDownload :size="15" />在线获取</el-button>
         <el-button :loading="busy === 'upload'" :disabled="!!busy && busy !== 'upload'" @click="pick"><IconUpload :size="15" />{{ busy === 'upload' ? (progress < 100 ? `上传 ${progress}%` : '正在解压…') : '选择引擎包导入' }}</el-button>
         <el-button :disabled="!!busy" @click="load"><IconRefresh :size="15" />刷新</el-button>
@@ -119,52 +119,78 @@ const remove = engine => run('remove:' + engine.id, async () => {
       </div>
     </div>
 
-    <p v-if="loading" class="settings-muted" role="status">正在检查引擎…</p>
+    <div v-if="loading" class="stg-card"><div class="stg-empty" role="status">正在检查本机引擎状态…</div></div>
     <el-alert v-else-if="problem" :title="problem" type="error" :closable="false" show-icon />
     <template v-else>
-      <div v-if="remoteError" class="engine-found"><el-alert :title="remoteError" type="warning" :closable="false" show-icon /></div>
-      <div v-if="active || available.length" class="engine-found">
-        <div class="backup-list-head"><div><strong>在线引擎</strong><small>来自 GitHub 发布页，下载后校验再安装；中断后重试会从断点继续</small></div></div>
-        <ul class="engine-list">
-          <li v-if="active">
-            <div class="engine-main"><strong>{{ dl.name }}{{ dl.version ? ' ' + dl.version : '' }}</strong><small>{{ stage(dl) }}</small><el-progress :percentage="dl.state === 'downloading' ? percent(dl) : 100" :indeterminate="dl.state !== 'downloading'" :duration="2" :show-text="false" :stroke-width="4" /></div>
-            <el-button v-if="dl.state === 'downloading'" size="small" @click="cancelDownload">取消</el-button>
-          </li>
-          <li v-for="entry in available" :key="entry.id">
-            <div class="engine-main"><strong>{{ entry.name }}</strong><small>{{ entry.vendor }} · {{ entry.version || '最新' }} · {{ size(entry.size) }}{{ entry.installed ? ' · 将替换已安装版本' : '' }}</small></div>
-            <el-button size="small" type="primary" plain :disabled="active || !!busy" @click="startDownload(entry)">{{ entry.installed ? '更新' : '下载安装' }}</el-button>
-          </li>
-        </ul>
-      </div>
-      <div v-if="pending.length" class="engine-found">
-        <div class="backup-list-head">
-          <div><strong>发现 {{ pending.length }} 个可安装的引擎包</strong><small>安装需要解压，较大的引擎可能需要一两分钟</small></div>
-          <el-button v-if="pending.length > 1" text type="primary" :loading="busy === 'all'" :disabled="!!busy && busy !== 'all'" @click="installAll"><IconPackageImport :size="15" />全部安装</el-button>
-        </div>
-        <ul class="engine-list">
-          <li v-for="pack in pending" :key="pack.file">
-            <div class="engine-main"><strong>{{ pack.engine }}</strong><small>{{ pack.name }}{{ pack.version ? ' · ' + pack.version : '' }} · {{ size(pack.size) }}{{ pack.installed ? ' · 将替换已安装版本' : '' }}</small></div>
-            <el-button size="small" type="primary" plain :loading="busy === 'local:' + pack.file" :disabled="!!busy && busy !== 'local:' + pack.file && busy !== 'all'" @click="installLocal(pack)">{{ pack.installed ? '更新' : '安装' }}</el-button>
-          </li>
-        </ul>
-      </div>
-      <p v-for="pack in packs.filter(p => p.error)" :key="pack.file" class="config-hint engine-bad">{{ pack.name }}：{{ pack.error }}</p>
+      <el-alert v-if="remoteError" :title="remoteError" type="warning" :closable="false" show-icon />
 
-      <div class="backup-list-head">
-        <div><strong>转换引擎</strong><small>{{ ready }} / {{ engines.length }} 可用{{ used ? ' · 占用 ' + size(used) : '' }}</small></div>
-      </div>
-      <ul class="engine-list">
-        <li v-for="engine in engines" :key="engine.id" :class="{ 'is-missing': !engine.source }">
-          <component :is="engine.source ? IconCircleCheck : IconCircleDashed" :size="18" class="engine-state" aria-hidden="true" />
-          <div class="engine-main">
-            <strong>{{ engine.name }} <span class="engine-vendor">{{ engine.vendor }}</span></strong>
-            <small>{{ engine.features }}</small>
-            <small class="engine-meta">{{ engine.source ? sources[engine.source] : `未安装 · 可在线获取，或导入 ${engine.id}.wbpack` }}{{ engine.version ? ' · ' + engine.version : '' }}{{ engine.size ? ' · ' + size(engine.size) : '' }}</small>
+      <div v-if="active || available.length" class="stg-section">
+        <div class="stg-section-head">
+          <span class="stg-section-title">在线可下载引擎 <span class="stg-section-sub">支持断点续传与校验</span></span>
+        </div>
+        <div class="stg-card is-tinted">
+          <div v-if="active" class="stg-list-row">
+            <div class="stg-list-main">
+              <strong>{{ dl.name }}{{ dl.version ? ' ' + dl.version : '' }}</strong>
+              <small>{{ stage(dl) }}</small>
+              <el-progress style="margin-top: 6px" :percentage="dl.state === 'downloading' ? percent(dl) : 100" :indeterminate="dl.state !== 'downloading'" :duration="2" :show-text="false" :stroke-width="4" />
+            </div>
+            <el-button v-if="dl.state === 'downloading'" size="small" @click="cancelDownload">取消</el-button>
           </div>
-          <el-button v-if="engine.removable" text size="small" type="danger" :loading="busy === 'remove:' + engine.id" :disabled="!!busy && busy !== 'remove:' + engine.id" :aria-label="'卸载' + engine.name" @click="remove(engine)"><IconTrash :size="15" /></el-button>
-        </li>
-      </ul>
-      <p v-if="dropDirectory" class="config-hint backup-directory">引擎包目录：{{ dropDirectory }}</p>
+          <div v-for="entry in available" :key="entry.id" class="stg-list-row">
+            <div class="stg-list-main">
+              <strong>{{ entry.name }} <span class="stg-engine-vendor">{{ entry.vendor }}</span></strong>
+              <small class="stg-tabular">{{ entry.version || '最新' }} · {{ size(entry.size) }}{{ entry.installed ? ' · 将替换已安装版本' : '' }}</small>
+            </div>
+            <el-button size="small" type="primary" plain :disabled="active || !!busy" @click="startDownload(entry)">{{ entry.installed ? '更新' : '下载安装' }}</el-button>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="pending.length" class="stg-section">
+        <div class="stg-section-head">
+          <span class="stg-section-title">发现 {{ pending.length }} 个本地引擎包 <span class="stg-section-sub">安装时需解压</span></span>
+          <el-button v-if="pending.length > 1" text type="primary" size="small" :loading="busy === 'all'" :disabled="!!busy && busy !== 'all'" @click="installAll"><IconPackageImport :size="15" />全部安装</el-button>
+        </div>
+        <div class="stg-card is-tinted">
+          <div v-for="pack in pending" :key="pack.file" class="stg-list-row">
+            <div class="stg-list-main">
+              <strong>{{ pack.engine }}</strong>
+              <small class="stg-tabular">{{ pack.name }}{{ pack.version ? ' · ' + pack.version : '' }} · {{ size(pack.size) }}{{ pack.installed ? ' · 将替换已安装版本' : '' }}</small>
+            </div>
+            <el-button size="small" type="primary" plain :loading="busy === 'local:' + pack.file" :disabled="!!busy && busy !== 'local:' + pack.file && busy !== 'all'" @click="installLocal(pack)">{{ pack.installed ? '更新' : '安装' }}</el-button>
+          </div>
+        </div>
+      </div>
+
+      <el-alert v-for="pack in packs.filter(p => p.error)" :key="pack.file" :title="`${pack.name}：${pack.error}`" type="warning" :closable="false" show-icon />
+
+      <div class="stg-section">
+        <div class="stg-section-head">
+          <span class="stg-section-title">
+            转换引擎列表
+            <span class="stg-section-sub stg-tabular">{{ ready }} / {{ engines.length }} 可用{{ used ? ' · 共占用 ' + size(used) : '' }}</span>
+          </span>
+        </div>
+        <div class="stg-card">
+          <div v-for="engine in engines" :key="engine.id" class="stg-list-row" :class="{ 'is-missing': !engine.source }">
+            <component :is="engine.source ? IconCircleCheck : IconCircleDashed" :size="19" class="stg-engine-state" aria-hidden="true" />
+            <div class="stg-list-main">
+              <strong>
+                {{ engine.name }}
+                <span class="stg-engine-vendor">{{ engine.vendor }}</span>
+              </strong>
+              <small>{{ engine.features }}</small>
+              <small class="stg-tabular">
+                {{ engine.source ? sources[engine.source] : `未安装 · 可在线获取或导入 ${engine.id}.wbpack` }}{{ engine.version ? ' · ' + engine.version : '' }}{{ engine.size ? ' · ' + size(engine.size) : '' }}
+              </small>
+            </div>
+            <el-button v-if="engine.removable" text size="small" type="danger" :loading="busy === 'remove:' + engine.id" :disabled="!!busy && busy !== 'remove:' + engine.id" :aria-label="'卸载' + engine.name" @click="remove(engine)"><IconTrash :size="15" /></el-button>
+          </div>
+        </div>
+      </div>
+
+      <p v-if="dropDirectory" class="stg-note is-mono">引擎包目录：{{ dropDirectory }}</p>
     </template>
   </div>
 </template>

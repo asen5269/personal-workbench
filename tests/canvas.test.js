@@ -98,12 +98,43 @@ test('图片卡：旧格式转成结果列表，参数越界时回到默认值',
   assert.equal(cleanCanvas({ nodes: [{ id: 'i', type: 'image', position: { x: 0, y: 0 }, data: { ratio: '16:0' } }], edges: [] }).nodes[0].data.ratio, 'auto')
 })
 
-test('视频卡：保留提示词、分辨率、时长和视频编号，非法值回到默认', () => {
-  const ok = cleanCanvas({ nodes: [{ id: 'v', type: 'video', position: { x: 0, y: 0 }, data: { prompt: '海边', size: '720x1280', seconds: '12', videoId: 'vid', evil: 1 } }], edges: [] }).nodes[0].data
-  assert.deepEqual(ok, { prompt: '海边', size: '720x1280', seconds: '12', videoId: 'vid' })
-  const bad = cleanCanvas({ nodes: [{ id: 'v', type: 'video', position: { x: 0, y: 0 }, data: { size: 'big', seconds: 'long' } }], edges: [] }).nodes[0].data
+test('视频卡：保留提示词、分辨率、时长、数量、模型与多版本结果，非法值回到默认', () => {
+  const ok = cleanCanvas({ nodes: [{ id: 'v', type: 'video', position: { x: 0, y: 0 }, data: { prompt: '海边', size: '720x1280', seconds: '12', n: 3, videoId: 'vid', modelId: 'mv-1', evil: 1 } }], edges: [] }).nodes[0].data
+  assert.deepEqual(ok, { prompt: '海边', size: '720x1280', seconds: '12', n: 3, videoId: 'vid', results: ['vid'], active: 0, modelId: 'mv-1' })
+  const multi = cleanCanvas({ nodes: [{ id: 'v2', type: 'video', position: { x: 0, y: 0 }, data: { results: ['v-new', 'v-old', 'v-new'], active: 1 } }], edges: [] }).nodes[0].data
+  assert.deepEqual(multi.results, ['v-new', 'v-old'])
+  assert.equal(multi.active, 1)
+  assert.equal(multi.videoId, 'v-old')
+  const bad = cleanCanvas({ nodes: [{ id: 'v', type: 'video', position: { x: 0, y: 0 }, data: { size: 'big', seconds: 'long', n: 9 } }], edges: [] }).nodes[0].data
   assert.equal(bad.size, '1280x720')
   assert.equal(bad.seconds, '8')
+  assert.equal(bad.n, 1)
+})
+
+test('图片卡：保留自定义模型 modelId、批次标记、视图模式与 editSelf 标志', () => {
+  const clean = cleanCanvas({
+    nodes: [{
+      id: 'i', type: 'image', position: { x: 0, y: 0 },
+      data: { prompt: '猫', modelId: 'img-custom-2', view: 'grid', editSelf: true, results: [{ source: 'ai', ref: 'a', batch: 'b1' }, { source: 'ai', ref: 'b', batch: 'b1' }] },
+    }],
+    edges: [],
+  }).nodes[0].data
+  assert.equal(clean.modelId, 'img-custom-2')
+  assert.equal(clean.view, 'grid')
+  assert.equal(clean.editSelf, true)
+  assert.deepEqual(clean.results.map(r => r.batch), ['b1', 'b1'])
+})
+
+test('视频卡：保留 batches 映射与视图模式，自动清理不存在的批次键', () => {
+  const clean = cleanCanvas({
+    nodes: [{
+      id: 'v', type: 'video', position: { x: 0, y: 0 },
+      data: { results: ['v1', 'v2'], batches: { v1: 'b1', v2: 'b1', ghost: 'b0' }, view: 'grid' },
+    }],
+    edges: [],
+  }).nodes[0].data
+  assert.equal(clean.view, 'grid')
+  assert.deepEqual(clean.batches, { v1: 'b1', v2: 'b1' })
 })
 
 test('图片卡的上传结果被引用时，删除画布才清理文件', async t => {

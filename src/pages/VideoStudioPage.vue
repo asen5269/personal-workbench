@@ -13,13 +13,13 @@ import { refreshServerJobs } from '../state/island-server-jobs.js'
 import { openSettings } from '../state/ui.js'
 import { modelConfigRevision } from '../state/model-config.js'
 import { readStudioConfig, studioConfigured, fileToDataUrl, MAX_REFERENCE_BYTES, REFERENCE_TYPES, formatTime } from '../state/studio-config.js'
+import {
+  videoModelSpec, VIDEO_RATIO_META, VIDEO_RESOLUTION_META,
+  parseVideoSize, composeVideoSize, clampVideoSeconds,
+} from '../state/canvas.js'
 
 const FORM_KEY = 'workbench-video-studio'
 const MAX_PROMPT = 32000, POLL_MS = 5000
-const sizes = [
-  { value: '1280x720', label: '横屏 1280×720' }, { value: '720x1280', label: '竖屏 720×1280' },
-  { value: '1792x1024', label: '横屏 1792×1024（sora-2-pro）' }, { value: '1024x1792', label: '竖屏 1024×1792（sora-2-pro）' },
-]
 const statusText = { queued: '排队中', in_progress: '生成中', downloading: '保存到本机', completed: '已完成', failed: '失败' }
 const ACTIVE = new Set(['queued', 'in_progress', 'downloading'])
 
@@ -28,25 +28,51 @@ const saved = restore()
 const form = reactive({ modelId: typeof saved.modelId === 'string' ? saved.modelId : '', prompt: saved.prompt || '', size: saved.size || '1280x720', seconds: saved.seconds || '8' })
 watch(form, value => { try { localStorage.setItem(FORM_KEY, JSON.stringify(value)) } catch {} }, { deep: true })
 
-const MIN_SECONDS = 1, MAX_SECONDS = 999, SLIDER_MAX_SECONDS = 30
+const config = computed(() => (modelConfigRevision.value, readStudioConfig('video', form.modelId))) // 在“设置 → 模型配置”或页面下拉里切换，这里马上更新
+const videoSpec = computed(() => videoModelSpec(config.value?.model))
+const parsedSize = computed(() => parseVideoSize(form.size, config.value?.model))
+const ratioOptions = computed(() =>
+  videoSpec.value.ratios.map(r => ({ value: r, label: `${r} ${VIDEO_RATIO_META[r]?.desc || ''}`.trim() })),
+)
+const resolutionOptions = computed(() =>
+  videoSpec.value.resolutions.map(res => {
+    const px = composeVideoSize(parsedSize.value.ratio, res, config.value?.model)
+    return { value: res, label: `${VIDEO_RESOLUTION_META[res]?.label || res.toUpperCase()} (${px.replace('x', '×')})` }
+  }),
+)
+const selectedRatio = computed({
+  get: () => parsedSize.value.ratio,
+  set: r => { form.size = composeVideoSize(r, parsedSize.value.resolution, config.value?.model) },
+})
+const selectedResolution = computed({
+  get: () => parsedSize.value.resolution,
+  set: res => { form.size = composeVideoSize(parsedSize.value.ratio, res, config.value?.model) },
+})
+
+watch(() => config.value?.model, model => {
+  const nextParsed = parseVideoSize(form.size, model)
+  form.size = composeVideoSize(nextParsed.ratio, nextParsed.resolution, model)
+  form.seconds = clampVideoSeconds(form.seconds, model, 8)
+}, { immediate: true })
+
+const minSeconds = computed(() => videoSpec.value.minSeconds)
+const maxSeconds = computed(() => videoSpec.value.maxSeconds)
 const durationNumber = computed({
   get: () => {
     const n = Number.parseInt(form.seconds, 10)
-    return Number.isFinite(n) ? Math.min(MAX_SECONDS, Math.max(MIN_SECONDS, n)) : 8
+    return Number.isFinite(n) ? Math.min(maxSeconds.value, Math.max(minSeconds.value, n)) : minSeconds.value
   },
   set: value => {
     if (value === null || value === undefined || value === '') return
     const n = Number.parseInt(value, 10)
     if (!Number.isFinite(n)) return
-    form.seconds = String(Math.min(MAX_SECONDS, Math.max(MIN_SECONDS, n)))
+    form.seconds = clampVideoSeconds(n, config.value?.model, minSeconds.value)
   },
 })
 const durationSlider = computed({
-  get: () => Math.min(SLIDER_MAX_SECONDS, durationNumber.value),
+  get: () => durationNumber.value,
   set: value => { durationNumber.value = value },
 })
-
-const config = computed(() => (modelConfigRevision.value, readStudioConfig('video', form.modelId))) // 在“设置 → 模型配置”或页面下拉里切换，这里马上更新
 const configured = computed(() => studioConfigured(config.value))
 const reference = videoReference // { name, dataUrl, assetId? }，跨页面切换保留
 const items = ref([])
@@ -215,12 +241,13 @@ watch(configured, schedule)
                 <div class="studio-duration-input">
                   <el-input-number
                     v-model="durationNumber"
-                    :min="MIN_SECONDS"
-                    :max="MAX_SECONDS"
+                    :min="minSeconds"
+                    :max="maxSeconds"
+                    :disabled="minSeconds === maxSeconds"
                     :step="1"
                     :precision="0"
                     :controls="false"
-                    :value-on-clear="8"
+                    :value-on-clear="minSeconds"
                     size="small"
                     aria-label="时长（秒）"
                   />
@@ -229,8 +256,9 @@ watch(configured, schedule)
               </div>
               <el-slider
                 v-model="durationSlider"
-                :min="MIN_SECONDS"
-                :max="SLIDER_MAX_SECONDS"
+                :min="minSeconds"
+                :max="maxSeconds === minSeconds ? maxSeconds + 1 : maxSeconds"
+                :disabled="minSeconds === maxSeconds"
                 :step="1"
                 :show-tooltip="false"
                 class="studio-duration-slider"
@@ -238,9 +266,15 @@ watch(configured, schedule)
               />
             </div>
             <div class="studio-row">
-              <span class="studio-row-label">分辨率</span>
-              <el-select v-model="form.size" filterable allow-create default-first-option aria-label="分辨率" popper-class="studio-popper" class="studio-select is-bare">
-                <el-option v-for="s in sizes" :key="s.value" :label="s.label" :value="s.value" />
+              <span class="studio-row-label">画幅比例</span>
+              <el-select v-model="selectedRatio" aria-label="画幅比例" popper-class="studio-popper" class="studio-select is-bare">
+                <el-option v-for="r in ratioOptions" :key="r.value" :label="r.label" :value="r.value" />
+              </el-select>
+            </div>
+            <div class="studio-row">
+              <span class="studio-row-label">清晰度</span>
+              <el-select v-model="selectedResolution" aria-label="清晰度" popper-class="studio-popper" class="studio-select is-bare">
+                <el-option v-for="res in resolutionOptions" :key="res.value" :label="res.label" :value="res.value" />
               </el-select>
             </div>
           </div>

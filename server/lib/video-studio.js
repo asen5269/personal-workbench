@@ -22,7 +22,7 @@ import { connectError } from './network-error.js'
 export const MAX_PROMPT = 32000
 const MAX_REFERENCE_BYTES = 20 * 1024 * 1024
 const MAX_VIDEO_BYTES = 2 * 1024 * 1024 * 1024
-const HISTORY = 50
+const HISTORY = 200
 const CONFIG_HINT = '“视频生成”页面的接口设置里'
 const ACTIVE = new Set(['queued', 'in_progress', 'downloading'])
 
@@ -55,7 +55,7 @@ const slug = text => text.replace(/[\\/:*?"<>|\x00-\x1f\s]+/g, '_').slice(0, 40)
 // 服务商返回的状态统一成 queued / in_progress / completed / failed，不认识的当作进行中
 const normalize = status => ['queued', 'in_progress', 'completed', 'failed'].includes(status) ? status : status === 'cancelled' || status === 'error' ? 'failed' : 'in_progress'
 
-export function registerVideoStudio(app, db, { fetchImpl = fetch, directory = join(dataDirectory, 'generated', 'videos') } = {}) {
+export function registerVideoStudio(app, db, { fetchImpl = fetch, directory = join(dataDirectory, 'generated', 'videos'), mcpFlow = null } = {}) {
   mkdirSync(directory, { recursive: true })
   db.exec(`CREATE TABLE IF NOT EXISTS gen_videos (
     id TEXT PRIMARY KEY, remote_id TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL, status TEXT NOT NULL, progress INTEGER NOT NULL DEFAULT 0,
@@ -111,6 +111,18 @@ export function registerVideoStudio(app, db, { fetchImpl = fetch, directory = jo
   }
 
   async function sync(row, config) {
+    if (String(row.remote_id || '').startsWith('mcp:')) {
+      if (!mcpFlow) throw httpError(500, '当前后端未启用 MCP 桥接')
+      const next = await mcpFlow.syncVideo(row, directory)
+      if (next.status === 'completed') {
+        update(row.id, { status: 'completed', progress: 100, file: next.file, thumb: next.thumb ?? null, bytes: next.bytes, error: null })
+      } else if (next.status === 'failed') {
+        update(row.id, { status: 'failed', progress: 0, error: next.error || '生成失败' })
+      } else {
+        update(row.id, { status: next.status, progress: Math.max(next.progress || 0, row.progress && next.status === row.status ? row.progress : 0) })
+      }
+      return
+    }
     if (row.status === 'downloading') { await download(row, config); return }
     const response = await call(`${config.baseUrl}/videos/${encodeURIComponent(row.remote_id)}`, { headers: { Authorization: `Bearer ${config.apiKey}` } })
     if (response.status === 404) { update(row.id, { status: 'failed', error: '服务商已经找不到这个视频任务（可能已过期），请重新生成' }); return }
@@ -137,23 +149,51 @@ export function registerVideoStudio(app, db, { fetchImpl = fetch, directory = jo
       config = cleanBase(req.body?.config, CONFIG_HINT)
       params = cleanVideoRequest(req.body)
     } catch (error) { return reply.code(error.statusCode || 400).send({ error: error.message }) }
-    const form = new FormData()
-    form.append('model', config.model)
-    form.append('prompt', params.prompt)
-    if (params.size) form.append('size', params.size)
-    if (params.seconds) form.append('seconds', params.seconds)
-    if (params.reference) form.append('input_reference', new Blob([params.reference.buffer], { type: params.reference.mime }), `reference.${params.reference.ext}`)
+    const mcpServerId = mcpFlow?.parseMcpServerId?.(config.baseUrl)
     try {
-      const response = await call(config.baseUrl + '/videos', { method: 'POST', headers: { Authorization: `Bearer ${config.apiKey}` }, body: form, timeout: 120000 })
-      if (!response.ok) throw await upstreamError(response)
-      let data
-      try { data = await response.json() } catch { throw httpError(502, '服务商返回的内容无法解析') }
-      if (!data?.id || typeof data.id !== 'string') throw httpError(502, '服务商没有返回视频任务编号，请检查模型名称是否支持视频生成')
-      const id = randomUUID(), now = Date.now(), status = normalize(data.status)
+      let remoteId, status, progress, resSize, resSeconds
+      if (mcpServerId) {
+        const created = await mcpFlow.createVideo(mcpServerId, config, params)
+        remoteId = created.remoteId
+        status = created.status
+        progress = created.progress
+        resSize = created.size
+        resSeconds = created.seconds
+      } else {
+        const form = new FormData()
+        form.append('model', config.model)
+        form.append('prompt', params.prompt)
+        if (params.size) form.append('size', params.size)
+        if (params.seconds) form.append('seconds', params.seconds)
+        if (params.reference) form.append('input_reference', new Blob([params.reference.buffer], { type: params.reference.mime }), `reference.${params.reference.ext}`)
+        const response = await call(config.baseUrl + '/videos', { method: 'POST', headers: { Authorization: `Bearer ${config.apiKey}` }, body: form, timeout: 120000 })
+        if (!response.ok) throw await upstreamError(response)
+        let data
+        try { data = await response.json() } catch { throw httpError(502, '服务商返回的内容无法解析') }
+        if (!data?.id || typeof data.id !== 'string') throw httpError(502, '服务商没有返回视频任务编号，请检查模型名称是否支持视频生成')
+        remoteId = data.id
+        status = normalize(data.status)
+        progress = Math.round(Number(data.progress) || 0)
+        resSize = String(data.size || params.size || '') || null
+        resSeconds = String(data.seconds || params.seconds || '') || null
+      }
+      const id = randomUUID(), now = Date.now()
       db.prepare('INSERT INTO gen_videos (id,remote_id,created,updated,status,progress,prompt,model,size,seconds,error,has_reference) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
-        .run(id, data.id, now, now, status === 'completed' ? 'in_progress' : status, Math.round(Number(data.progress) || 0), params.prompt, config.model, String(data.size || params.size || '') || null, String(data.seconds || params.seconds || '') || null, null, params.reference ? 1 : 0)
-      // 只留最近 HISTORY 条：超出的连文件一起删
+        .run(id, remoteId, now, now, status === 'completed' ? 'in_progress' : status, progress, params.prompt, config.model, resSize, resSeconds, null, params.reference ? 1 : 0)
+      // 只留最近 HISTORY 条：超出的连文件一起删，但保留仍被任意画布引用的视频
+      const referenced = new Set()
+      try {
+        for (const row of db.prepare('SELECT data FROM canvases').all()) {
+          const parsed = JSON.parse(row.data)
+          for (const node of parsed?.nodes || []) {
+            if (node?.type !== 'video') continue
+            if (node.data?.videoId) referenced.add(node.data.videoId)
+            for (const vid of node.data?.results || []) if (typeof vid === 'string' && vid) referenced.add(vid)
+          }
+        }
+      } catch { /* 尚未初始化画布表时忽略 */ }
       for (const old of db.prepare('SELECT id, file, thumb FROM gen_videos ORDER BY created DESC, rowid DESC LIMIT -1 OFFSET ?').all(HISTORY)) {
+        if (referenced.has(old.id)) continue
         for (const name of [old.file, old.thumb]) if (name) await unlink(join(directory, name)).catch(() => {})
         db.prepare('DELETE FROM gen_videos WHERE id=?').run(old.id)
       }
@@ -165,8 +205,10 @@ export function registerVideoStudio(app, db, { fetchImpl = fetch, directory = jo
     const row = raw(req.params.id)
     if (!row) return reply.code(404).send({ error: '这条记录已经不存在' })
     if (!ACTIVE.has(row.status) || syncing.has(row.id)) return view(row.id)
-    let config
-    try { config = cleanBase(req.body?.config, CONFIG_HINT) } catch (error) { return reply.code(error.statusCode || 400).send({ error: error.message }) }
+    let config = null
+    if (!String(row.remote_id || '').startsWith('mcp:')) {
+      try { config = cleanBase(req.body?.config, CONFIG_HINT) } catch (error) { return reply.code(error.statusCode || 400).send({ error: error.message }) }
+    }
     syncing.add(row.id)
     try { await sync(row, config) }
     catch (error) {

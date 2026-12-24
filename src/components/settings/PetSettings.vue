@@ -1,7 +1,7 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { ElSwitch, ElCheckbox, ElRadioGroup, ElRadioButton, ElSlider, ElInputNumber, ElMessage } from 'element-plus'
-import { IconPaw, IconUpload, IconTrash, IconCopy, IconChevronRight } from '@tabler/icons-vue'
+import { IconPaw, IconUpload, IconTrash, IconCopy, IconChevronRight, IconSparkles } from '@tabler/icons-vue'
 import { petSettings, bumpPetAssets } from '../../state/pet.js'
 import { PET_SLOTS, PET_SIZE } from '../../utils/pet-brain.js'
 import { spriteFrameStyle } from '../../utils/sprite-preview.js'
@@ -59,7 +59,6 @@ async function copyPrompt(slot, label) {
   catch { ElMessage.error('复制失败，请检查剪贴板权限') }
 }
 
-// 卡片上的一行说明：传了什么、没传时用什么
 function slotStatus(slot) {
   const item = slots.value[slot]
   if (!item) return slot === 'idle' ? '内置形象' : '用待机图'
@@ -70,62 +69,94 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="reminder-settings pet-settings">
-    <div class="settings-panel">
-      <IconPaw :size="24" class="vault-state-icon" aria-hidden="true" />
-      <div class="settings-panel-text">
-        <strong>桌宠</strong>
-        <span>站在任务栏 / Dock 上方的小家伙：会走来走去、犯困睡觉，可以拖起来再松手；有提醒或后台任务完成时冒气泡，点气泡回到对应页面，右键有快捷菜单。</span>
+  <div class="stg-stack">
+    <div class="stg-banner">
+      <span class="stg-banner-icon" aria-hidden="true"><IconPaw :size="20" /></span>
+      <div class="stg-banner-text">
+        <strong>启用桌宠</strong>
+        <span>停留在任务栏 / Dock 上方的小家伙：可自由走动、犯困睡觉、拖拽互动；有提醒或任务完成时冒气泡通知。</span>
       </div>
       <ElSwitch v-model="petSettings.enabled" aria-label="显示桌宠" />
     </div>
 
-    <el-form label-position="left" label-width="132px" class="reminder-form" :disabled="!petSettings.enabled">
-      <el-form-item label="大小">
-        <div class="pet-size">
-          <ElSlider v-model="petSettings.size" :min="PET_SIZE.min" :max="PET_SIZE.max" :step="4" :show-tooltip="false" aria-label="桌宠大小" />
-          <span>{{ petSettings.size }} 像素</span>
-        </div>
-        <p class="pet-hint">猫狗这类就是显示的高度；站着的人这类瘦高形象会按比例显示得更高，看起来一样大。</p>
-      </el-form-item>
-      <el-form-item label="走动">
-        <div class="reminder-system">
-          <ElSwitch v-model="petSettings.walk" aria-label="允许走动" />
-          <ElRadioGroup v-model="petSettings.speed" size="small" class="pet-speed" :disabled="!petSettings.walk" aria-label="走路速度">
-            <ElRadioButton value="slow">慢</ElRadioButton>
-            <ElRadioButton value="normal">中</ElRadioButton>
-            <ElRadioButton value="fast">快</ElRadioButton>
-          </ElRadioGroup>
-          <span>关掉就待在原地；拖到哪儿就在哪儿的地面上</span>
-        </div>
-      </el-form-item>
-      <el-form-item label="联动">
-        <div class="pet-reacts">
-          <ElCheckbox v-model="petSettings.react.reminders">待办和倒数日提醒冒气泡</ElCheckbox>
-          <ElCheckbox v-model="petSettings.react.jobs">后台任务完成时报喜</ElCheckbox>
-        </div>
-      </el-form-item>
-
-      <el-form-item label="形象">
-        <div class="pet-assets">
-          <p class="pet-hint">
-            每个动作上传一张图：GIF / APNG / WebP 动图直接播放；PNG 序列帧请横向排成一条，填上帧数和帧率。
-            没传的动作用「待机」那张，连待机都没有就用内置的小团子。背景请透明，单张不超过 10MB。
-          </p>
-          <RouterLink to="/ai/pet" class="pet-studio-link"><IconPaw :size="15" aria-hidden="true" />不想自己做素材？去「桌宠工坊」说一句话，或传一张自家宠物的照片，自动生成整套<IconChevronRight :size="14" aria-hidden="true" /></RouterLink>
-          <div class="pet-facing">
-            <span>素材里的角色朝</span>
-            <ElRadioGroup v-model="petSettings.facing" size="small" aria-label="素材朝向">
-              <ElRadioButton value="right">右</ElRadioButton>
-              <ElRadioButton value="left">左</ElRadioButton>
-            </ElRadioGroup>
-            <span>往另一边走时会自动左右翻转</span>
+    <!-- 外观与行为 -->
+    <div class="stg-section">
+      <div class="stg-section-head">
+        <span class="stg-section-title">外观与行为</span>
+      </div>
+      <div class="stg-card" :class="{ 'is-disabled': !petSettings.enabled }">
+        <div class="stg-row">
+          <div class="stg-row-text">
+            <strong>显示大小</strong>
+            <span>猫狗类为显示高度；站立人物等瘦高形象会按面积比例放大，视觉大小更协调</span>
           </div>
+          <div class="stg-slider-wrap">
+            <ElSlider v-model="petSettings.size" :min="PET_SIZE.min" :max="PET_SIZE.max" :step="4" :show-tooltip="false" aria-label="桌宠大小" />
+            <span class="stg-slider-val">{{ petSettings.size }} px</span>
+          </div>
+        </div>
+
+        <div class="stg-row">
+          <div class="stg-row-text">
+            <strong>自由走动</strong>
+            <span>关闭后停留在原地；拖拽到屏幕其他位置也会落脚在对应地面</span>
+          </div>
+          <div class="stg-row-control">
+            <ElRadioGroup v-model="petSettings.speed" size="small" class="pet-speed" :disabled="!petSettings.walk" aria-label="走路速度">
+              <ElRadioButton value="slow">慢</ElRadioButton>
+              <ElRadioButton value="normal">中</ElRadioButton>
+              <ElRadioButton value="fast">快</ElRadioButton>
+            </ElRadioGroup>
+            <ElSwitch v-model="petSettings.walk" aria-label="允许走动" />
+          </div>
+        </div>
+
+        <div class="stg-row">
+          <div class="stg-row-text">
+            <strong>消息联动</strong>
+            <span>收到待办提醒或后台任务完成时通过桌宠气泡播报</span>
+          </div>
+          <div class="stg-row-control pet-reacts">
+            <ElCheckbox v-model="petSettings.react.reminders">待办 / 倒数日</ElCheckbox>
+            <ElCheckbox v-model="petSettings.react.jobs">后台任务报喜</ElCheckbox>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 动作形象素材 -->
+    <div class="stg-section">
+      <div class="stg-section-head">
+        <span class="stg-section-title">动作形象素材</span>
+        <RouterLink to="/ai/pet" class="pet-studio-pill">
+          <IconSparkles :size="13" aria-hidden="true" />前往桌宠工坊 AI 生成<IconChevronRight :size="13" aria-hidden="true" />
+        </RouterLink>
+      </div>
+
+      <div class="stg-card" :class="{ 'is-disabled': !petSettings.enabled }">
+        <div class="stg-row">
+          <div class="stg-row-text">
+            <strong>素材默认朝向</strong>
+            <span>设置原图中角色的朝向，向反方向行走时会自动水平翻转</span>
+          </div>
+          <div class="stg-row-control">
+            <ElRadioGroup v-model="petSettings.facing" size="small" aria-label="素材朝向">
+              <ElRadioButton value="right">朝右</ElRadioButton>
+              <ElRadioButton value="left">朝左</ElRadioButton>
+            </ElRadioGroup>
+          </div>
+        </div>
+
+        <div class="stg-row is-stack">
+          <div class="stg-row-text">
+            <strong>动作槽位</strong>
+            <span>支持透明背景的 GIF / APNG / WebP 动图，或横向排列的 PNG 序列帧（单张 ≤ 10MB）。未上传的动作默认沿用「待机」图</span>
+          </div>
+
           <div class="pet-slots">
             <div v-for="[slot, label] in PET_SLOTS" :key="slot" class="pet-slot">
               <div class="pet-slot-head">
                 <div class="pet-preview" :class="{ empty: !slots[slot] }">
-                  <!-- 只显示第一帧，按单帧比例完整放进小方框 -->
                   <div v-if="slots[slot]" class="pet-preview-frame" :style="spriteFrameStyle(slots[slot])"></div>
                   <IconPaw v-else :size="20" aria-hidden="true" />
                 </div>
@@ -135,18 +166,20 @@ onMounted(load)
                 </div>
                 <div class="pet-slot-actions">
                   <label class="pet-upload" :class="{ busy: busy === slot }">
-                    <IconUpload :size="14" aria-hidden="true" />{{ slots[slot] ? '更换' : '上传' }}
+                    <IconUpload :size="13" aria-hidden="true" />{{ slots[slot] ? '更换' : '上传' }}
                     <input type="file" accept="image/png,image/gif,image/webp,image/jpeg" :disabled="!!busy || !petSettings.enabled" @change="upload(slot, $event)" />
                   </label>
                   <button v-if="slots[slot]" type="button" class="pet-remove" :disabled="!!busy || !petSettings.enabled" aria-label="删除这张素材" @click="remove(slot)">
-                    <IconTrash :size="14" aria-hidden="true" />
+                    <IconTrash :size="13" aria-hidden="true" />
                   </button>
                 </div>
               </div>
+
               <div v-if="draft[slot]" class="pet-frames">
                 <label>帧数<ElInputNumber v-model="draft[slot].frames" :min="1" :max="60" size="small" controls-position="right" @change="saveFrames(slot)" /></label>
                 <label>帧率<ElInputNumber v-model="draft[slot].fps" :min="1" :max="30" size="small" controls-position="right" :disabled="draft[slot].frames <= 1" @change="saveFrames(slot)" /></label>
               </div>
+
               <details v-if="slots[slot]?.prompt" class="pet-prompt">
                 <summary>
                   <IconChevronRight :size="14" class="pet-prompt-arrow" aria-hidden="true" />
@@ -155,57 +188,60 @@ onMounted(load)
                 </summary>
                 <p>{{ slots[slot].prompt }}</p>
                 <button type="button" class="pet-prompt-copy" @click="copyPrompt(slot, label)">
-                  <IconCopy :size="13" aria-hidden="true" />复制
+                  <IconCopy :size="13" aria-hidden="true" />复制提示词
                 </button>
               </details>
             </div>
           </div>
-          <p class="pet-hint">素材存在本机数据目录的 pet 文件夹里，不包含在数据备份中，请另外保存原图。</p>
         </div>
-      </el-form-item>
-    </el-form>
+      </div>
+
+      <p class="stg-note">素材保存在本机数据目录的 pet 文件夹中，不包含在数据备份内，请自行留存原图。</p>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.pet-size { display: flex; align-items: center; gap: 16px; width: 100%; max-width: 420px; }
-.pet-size .el-slider { flex: 1; }
-.pet-size span { flex: none; font-size: 12px; color: var(--color-muted); }
 .pet-speed { flex: none; flex-wrap: nowrap; }
-.pet-reacts { display: flex; flex-wrap: wrap; gap: 4px 16px; }
-.pet-assets { display: grid; gap: 10px; width: 100%; }
-.pet-studio-link { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 10px; background: var(--color-accent-soft); color: var(--color-accent); font-size: 12.5px; text-decoration: none; }
-.pet-studio-link:hover { opacity: .85; }
-.pet-hint { margin: 0; font-size: 12px; line-height: 1.6; color: var(--color-muted); }
-.pet-facing { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
-.pet-facing span:last-child { font-size: 12px; color: var(--color-muted); }
-.pet-slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; align-items: start; }
-.pet-slot { display: grid; gap: 8px; padding: 8px; border-radius: 12px; background: var(--color-sunken); min-width: 0; }
+.pet-reacts { flex-wrap: wrap; gap: 4px 16px; }
+.pet-studio-pill {
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 999px;
+  background: var(--color-accent-soft); color: var(--color-accent-strong); font-size: 12px; font-weight: 600;
+  text-decoration: none; transition: opacity 140ms var(--ease);
+}
+.pet-studio-pill:hover { opacity: .82; }
+
+.pet-slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; align-items: start; }
+.pet-slot {
+  display: grid; gap: 8px; padding: 10px; border-radius: 12px;
+  background: var(--color-surface); box-shadow: inset 0 0 0 1px var(--color-line-soft); min-width: 0;
+}
 .pet-slot-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .pet-preview {
-  flex: none; width: 52px; height: 52px; border-radius: 9px; background-repeat: no-repeat;
-  background-color: var(--color-surface); display: flex; align-items: flex-end; justify-content: center; padding: 4px; box-sizing: border-box; color: var(--color-faint);
+  flex: none; width: 48px; height: 48px; border-radius: 9px; background-repeat: no-repeat;
+  background-color: var(--color-sunken); box-shadow: inset 0 0 0 1px var(--color-line-soft);
+  display: flex; align-items: flex-end; justify-content: center; padding: 4px; box-sizing: border-box; color: var(--color-faint);
 }
 .pet-preview.empty { align-items: center; }
 .pet-preview-frame { flex-shrink: 0; background-position: 0 0; }
 .pet-slot-info { display: grid; gap: 2px; min-width: 0; flex: 1; }
-.pet-slot-info strong { font-size: 13px; font-weight: 600; line-height: 1.3; }
+.pet-slot-info strong { font-size: 13px; font-weight: 600; line-height: 1.3; color: var(--color-ink); }
 .pet-slot-info small { font-size: 11px; line-height: 1.3; color: var(--color-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pet-slot-actions { display: flex; flex: none; gap: 4px; }
 .pet-upload, .pet-remove {
-  display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 28px; padding: 0 10px; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 28px; padding: 0 9px; border-radius: 8px;
   border: 0; background: var(--color-accent-soft); color: var(--color-accent-strong); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
 }
 .pet-upload { position: relative; }
 .pet-upload input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .pet-upload.busy { opacity: .6; pointer-events: none; }
-.pet-remove { width: 28px; padding: 0; background: var(--color-surface); color: var(--color-muted); }
+.pet-remove { width: 28px; padding: 0; background: var(--color-sunken); color: var(--color-muted); }
 .pet-remove:hover:not(:disabled) { background: var(--color-danger-soft); color: var(--color-danger); }
 .pet-remove:disabled, .pet-upload:has(input:disabled) { opacity: .5; cursor: not-allowed; }
 .pet-frames { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .pet-frames label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--color-muted); min-width: 0; }
 .pet-frames .el-input-number { flex: 1; min-width: 0; width: auto; }
-.pet-prompt { border-radius: 8px; background: var(--color-surface); font-size: 12px; min-width: 0; }
+.pet-prompt { border-radius: 8px; background: var(--color-sunken); box-shadow: inset 0 0 0 1px var(--color-line-soft); font-size: 12px; min-width: 0; }
 .pet-prompt summary {
   display: flex; align-items: center; gap: 4px; padding: 6px 8px; cursor: pointer; list-style: none; color: var(--color-muted); min-width: 0;
 }
@@ -215,7 +251,7 @@ onMounted(load)
 .pet-prompt-arrow { flex: none; transition: transform var(--duration) var(--ease); }
 .pet-prompt[open] .pet-prompt-arrow { transform: rotate(90deg); }
 .pet-prompt p {
-  margin: 0; padding: 0 8px; max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  margin: 0; padding: 0 8px; max-height: 150px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
   line-height: 1.55; color: var(--color-muted); user-select: text;
 }
 .pet-prompt-copy {

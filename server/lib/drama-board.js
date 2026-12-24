@@ -1,5 +1,6 @@
 // 纯 Node.js 离线分镜看板编译器（单文件 HTML，CSS/JS 全内嵌，零外部依赖）
 import { parseFeedShots } from './drama-qc.js'
+import { findVideoModel } from './drama-presets.js'
 
 const escapeHtml = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
 
@@ -25,9 +26,9 @@ function parseBoardMarkdown(masterMd, assetsMd = '') {
   const title = titleLine ? titleLine.slice(2).trim() : '分镜看板'
 
   const ratioMatch = src.match(/【画幅】[：:]\s*(16:9|9:16|21:9)/)
-  const modelMatch = src.match(/【模型版本】[：:]\s*(2\.5|2\.0)/)
+  const modelMatch = src.match(/【模型版本】[：:]\s*(2\.5|2\.0|muse)/i)
   const aspect = ratioMatch ? ratioMatch[1] : '未锁定'
-  const model = modelMatch ? modelMatch[1] : '未锁定'
+  const model = modelMatch ? modelMatch[1].toLowerCase() : '未锁定'
 
   // 提取围栏投喂段
   const segments = []
@@ -95,11 +96,12 @@ export function buildBoardHtml({ project, episode, assets = [], shots = [], bund
   const lk = project?.locks || {}
   const sb = project?.style_bible || {}
   const model = project?.locks?.videoModel || parsed.model || '2.5'
+  const modelName = model === '未锁定' ? '未锁定' : findVideoModel(model).name
   const aspect = project?.aspect_ratio || parsed.aspect || '16:9'
 
   const p0a = [
     { k: '项目名称', v: project?.title || parsed.title },
-    { k: '模型版本', v: `Seedance ${model}` },
+    { k: '模型版本', v: modelName },
     { k: '成片画幅', v: aspect },
     { k: '影像基底', v: lk.visualBase || '3D CG动画' },
     { k: '段缝衔接', v: lk.segmentTransition || '换机位硬切' },
@@ -184,6 +186,7 @@ export function buildBoardHtml({ project, episode, assets = [], shots = [], bund
     meta: {
       title: `${project?.title || '磨坊工作台'}-EP${String(episode?.ep_no || 1).padStart(3, '0')}`,
       model,
+      model_name: modelName,
       aspect,
       seg_count: segments.length,
       shot_count: segments.reduce((n, s) => n + s.shots.length, 0),
@@ -291,7 +294,7 @@ const esc = s => (s==null?'':String(s)).replace(/[&<>]/g, c=>({'&':'&amp;','<':'
 const vis = n => curSeg===0 || curSeg===n;
 function hdr(){
   const p = D.meta;
-  document.getElementById('hdr').textContent = '模型 Seedance ' + p.model + ' · 画幅 ' + p.aspect + ' · ' + p.seg_count + ' 段 / ' + p.shot_count + ' 镜 / 总时长 ' + p.total + 's · 编译于 ' + p.built_at;
+  document.getElementById('hdr').textContent = '模型 ' + (p.model_name || ('Seedance ' + p.model)) + ' · 画幅 ' + p.aspect + ' · ' + p.seg_count + ' 段 / ' + p.shot_count + ' 镜 / 总时长 ' + p.total + 's · 编译于 ' + p.built_at;
   document.getElementById('bar').innerHTML =
     '<div class="chip k"><b>离线看板</b> ' + D.warnings.length + ' 提示</div>'
     + '<button class="chip" onclick="exportSRT()">⬇ 导出 SRT 字幕</button>'

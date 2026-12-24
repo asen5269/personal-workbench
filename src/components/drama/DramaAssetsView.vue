@@ -3,7 +3,7 @@ import { ref, computed, watch } from 'vue'
 import { ElDropdown, ElDropdownMenu, ElDropdownItem } from 'element-plus'
 import {
   IconSparkles, IconPlus, IconCopy, IconPhoto, IconTrash, IconDeviceFloppy,
-  IconUpload, IconX, IconRefresh, IconDots, IconVolume, IconPlayerStop,
+  IconUpload, IconX, IconRefresh, IconDots, IconVolume, IconPlayerStop, IconAlertTriangle,
 } from '@tabler/icons-vue'
 
 const props = defineProps({
@@ -21,7 +21,7 @@ const props = defineProps({
 })
 
 const emit = defineEmits([
-  'generate-assets', 'save-asset', 'save-and-regenerate', 'delete-asset',
+  'generate-assets', 'rewrite-scene-scheme', 'save-asset', 'save-and-regenerate', 'delete-asset',
   'open-add', 'generate-image', 'batch-images', 'stop-batch-images',
   'upload-image', 'copy', 'copy-wiring', 'preview', 'switch-episode',
 ])
@@ -63,6 +63,19 @@ const missingImageCount = computed(() => (
   scopedAssets.value.filter(a => !a.image_url && (a.image_prompt || a.appearance)).length
 ))
 
+function isScenePromptMismatched(asset) {
+  if (asset?.kind !== 'scene') return false
+  const p = String(asset.image_prompt || '').trim()
+  if (!p) return false
+  const scheme = props.project.locks?.sceneScheme || '二合一方案C++'
+  if (scheme === '双图方案C+') {
+    return /正交等轴测|圆头.*人偶|彩棋人偶/.test(p) || !/全图共\s*5\s*格|五宫格|左\s*2\/3/.test(p)
+  }
+  return /全图共\s*5\s*格|五宫格|左\s*2\/3/.test(p) && !/正交等轴测|圆头.*人偶|彩棋/.test(p)
+}
+const mismatchedSceneCount = computed(() => props.assets.filter(isScenePromptMismatched).length)
+const sceneAssetCount = computed(() => props.assets.filter(a => a.kind === 'scene').length)
+
 const selectedAsset = computed(() => props.assets.find(a => a.id === selectedId.value) || null)
 
 // 切换到新资产时回到“资产设定”页签并收起接线单展开态
@@ -94,7 +107,8 @@ function onFileChange(e) {
 }
 
 function onMoreCommand(cmd) {
-  if (cmd === 'rebuild') emit('generate-assets', true)
+  if (cmd === 'rewrite-scenes') emit('rewrite-scene-scheme')
+  else if (cmd === 'rebuild') emit('generate-assets', true)
   else if (cmd === 'copy-wiring') emit('copy-wiring')
 }
 </script>
@@ -183,7 +197,10 @@ function onMoreCommand(cmd) {
           </el-button>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item v-if="assets.length" command="rebuild" :disabled="busyAssets">全量重拆（覆盖现有提示词）</el-dropdown-item>
+              <el-dropdown-item v-if="sceneAssetCount" command="rewrite-scenes" :disabled="busyAssets">
+                按当前方案原地重写场景提示词（不删资产）
+              </el-dropdown-item>
+              <el-dropdown-item v-if="assets.length" command="rebuild" :disabled="busyAssets">全量重拆（清空全剧，仅按本集重建）</el-dropdown-item>
               <el-dropdown-item command="copy-wiring" :disabled="!assets.length">复制接线单 Markdown</el-dropdown-item>
             </el-dropdown-menu>
           </template>
@@ -191,7 +208,17 @@ function onMoreCommand(cmd) {
       </div>
     </div>
 
-    <p v-if="busyAssets" class="ds-toolbar-note">正在按本集剧本提取角色、场景和道具的提示词，大约需要 30 到 90 秒。</p>
+    <div v-if="mismatchedSceneCount > 0 && !busyAssets" class="ds-scheme-mismatch-bar">
+      <IconAlertTriangle :size="15" />
+      <span>
+        检测到 <strong>{{ mismatchedSceneCount }}</strong> 个场景提示词仍停留在旧方案，与当前「{{ project.locks?.sceneScheme }}」不一致（直接出图仍会沿用旧样式）。
+      </span>
+      <el-button size="small" type="warning" plain @click="emit('rewrite-scene-scheme')">
+        按当前方案原地重写场景提示词
+      </el-button>
+    </div>
+
+    <p v-if="busyAssets" class="ds-toolbar-note">正在处理资产提示词，大约需要 30 到 90 秒。</p>
     <p v-else-if="assetsError" class="ds-toolbar-note ds-error-text">提取失败：{{ assetsError }}</p>
 
     <!-- 接线单总表 -->

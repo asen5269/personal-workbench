@@ -13,6 +13,7 @@ export const pageRoutes = [
   ['media-metrics', '/media/metrics', '数据概览', () => import('./pages/PublisherPage.vue'), { props: { section: 'metrics' } }],
   ['parse', '/media-parser', '自媒体解析', () => import('./pages/MediaParserPage.vue')],
   ['rewrite', '/media/rewrite', '稿子转写', () => import('./pages/RewritePage.vue')],
+  ['agent-studio', '/ai/agent', 'Agent 创作', () => import('./pages/AgentStudioPage.vue')],
   ['image-studio', '/ai/image', '图片生成', () => import('./pages/ImageStudioPage.vue')],
   ['video-studio', '/ai/video', '视频生成', () => import('./pages/VideoStudioPage.vue')],
   ['image-reverse', '/ai/reverse', '反推提示词', () => import('./pages/ImageReversePage.vue')],

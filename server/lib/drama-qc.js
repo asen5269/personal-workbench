@@ -1,6 +1,7 @@
 // 剧本工坊纯 Node.js 本地机检与一键修正引擎（自包含，零 Python / 零外部 skills 依赖）
 // 覆盖：分集剧本检查 (E1~E40)、资产描述检查 (A0~A8)、投喂闸门与结构/语义门禁 (G0~G8 + C 系)、
 // 台词对照、P4.5 预演故事板检查 (P450~P45B)、投喂稿一键防穿帮清洗。
+import { findVideoModel } from './drama-presets.js'
 
 function formatReport({ fails = [], warns = [], infos = [], lines = [] }) {
   const out = [...lines]
@@ -664,7 +665,7 @@ const SPEED_BANDS = [
   [/争吵|吼|喊|嚷|咆哮|抢话|慌乱|急促|连珠|语速快/, 5.0, 7.0],
 ]
 const PAUSE_MAP = [['，', 0.2], ['、', 0.2], ['。', 0.4], ['？', 0.4], ['！', 0.4], ['…', 0.8], ['——', 0.6]]
-const IMG_LIMIT_BY_MODEL = { '2.5': 30, '2.0': 9, jimeng: 9 }
+const IMG_LIMIT_BY_MODEL = { '2.5': 30, '2.0': 9, muse: 9, jimeng: 9 }
 
 const GC_TIME_RE = /(\d{1,2}):(\d{2})(?:[.:](\d{1,2}))?\s*[-~～→]\s*(\d{1,2}):(\d{2})(?:[.:](\d{1,2}))?|(\d+(?:\.\d+)?)\s*s\s*[-~～→]\s*(\d+(?:\.\d+)?)\s*s|(?:^|(?<=[\s[【\]】]))\s*([0-9]|[1-5]\d)(?:\.\d+)?\s*[-~～→]\s*([0-9]|[1-5]\d)(?:\.\d+)?秒/i
 const GC_SHOT_NO_RE = /[\[【]?\s*镜头\s*(\d+)\s*[\]】]?/g
@@ -777,9 +778,10 @@ export function checkFeedGate(text, { model = '2.5', assetCount = 9, imgLimit = 
   const fails = []
   const warns = []
   const infos = []
-  const modelKey = model === '2.0' ? '2.0' : '2.5'
-  const durCap = modelKey === '2.0' ? 15 : 30
-  const maxImgs = imgLimit || IMG_LIMIT_BY_MODEL[modelKey] || 9
+  const vm = findVideoModel(model)
+  const modelKey = vm.value
+  const durCap = vm.maxSec
+  const maxImgs = imgLimit || vm.imgLimit || IMG_LIMIT_BY_MODEL[modelKey] || 9
 
   // 素材形态 6B
   const decl = src.match(/素材形态[：:]\s*[（(]?\s*(M[012])/)
@@ -860,7 +862,7 @@ export function checkFeedGate(text, { model = '2.5', assetCount = 9, imgLimit = 
     if (body.includes('【接续状态】')) fails.push(`C11 段${segNo}：含已废止的【接续状态】栏`)
 
     // C1 时长预算 + C3 时间轴
-    if (dur > durCap) fails.push(`C1 段${segNo}：时长 ${dur}s > Seedance ${modelKey} 上限 ${durCap}s`)
+    if (dur > durCap) fails.push(`C1 段${segNo}：时长 ${dur}s > ${vm.name} 上限 ${durCap}s`)
     for (let i = 0; i < shots.length; i++) {
       const sh = shots[i]
       if (sh.end <= sh.start) fails.push(`C3 段${segNo} 镜头${sh.no}：时间倒挂或零时长 (${sh.start}-${sh.end}s)`)
@@ -870,10 +872,12 @@ export function checkFeedGate(text, { model = '2.5', assetCount = 9, imgLimit = 
       if (sh.end - sh.start > 6) warns.push(`C10 段${segNo} 镜头${sh.no}：单镜 ${(sh.end - sh.start).toFixed(1)}s (>6s 建议拆镜或增动态)`)
     }
 
-    // C5 版本语法 + C8 2.0 禁首尾帧 + C6b 画幅一致
-    if (modelKey === '2.0') {
-      if (/\[SFX\s*:|Hit-Stop|顿挫感/i.test(body)) fails.push(`C5 段${segNo}：Seedance 2.0 禁用 [SFX:] 与 Hit-Stop 顿挫词`)
-      if (/首帧[:：]|尾帧[:：]|Start\s*Frame|End\s*Frame|首尾帧/i.test(body)) fails.push(`C8 段${segNo}：Seedance 2.0 全面禁用首尾帧写法`)
+    // C5 版本语法 + C8 禁首尾帧 + C6b 画幅一致
+    if (vm.forbidSfxHitStop && /\[SFX\s*:|Hit-Stop|顿挫感/i.test(body)) {
+      fails.push(`C5 段${segNo}：${vm.name} 禁用 [SFX:] 与 Hit-Stop 顿挫词`)
+    }
+    if (vm.forbidStartEndFrame && /首帧[:：]|尾帧[:：]|Start\s*Frame|End\s*Frame|首尾帧/i.test(body)) {
+      fails.push(`C8 段${segNo}：${vm.name} 全面禁用首尾帧写法`)
     }
     if (aspect && body.includes('【画幅风格】')) {
       const styleLine = body.match(/【画幅风格】[^\n]*/)?.[0] || ''
@@ -897,8 +901,9 @@ export function checkFeedGate(text, { model = '2.5', assetCount = 9, imgLimit = 
       if (top / durs.length >= 0.7) warns.push(`C13 段${segNo}：镜长高度雷同（${top}/${durs.length} 镜同长），建议按语速与动作拉开呼吸`)
     }
 
-    // 闸门1 节奏
-    if (dur >= 10 && shots.length <= 2) warns.push(`闸门1 段${segNo}：${dur}s 仅 ${shots.length} 镜，节奏偏慢`)
+    // 闸门1 节奏（10s 短段 2 镜属正常快切，仅 1 镜才提示偏慢）
+    const slowShotLimit = durCap <= 10 ? 1 : 2
+    if (dur >= 10 && shots.length <= slowShotLimit) warns.push(`闸门1 段${segNo}：${dur}s 仅 ${shots.length} 镜，节奏偏慢`)
 
     // 闸门2 台词时长 & C16 语气位 & C19/C20 镜行语义
     let dialogueShotCnt = 0
@@ -934,7 +939,7 @@ export function checkFeedGate(text, { model = '2.5', assetCount = 9, imgLimit = 
     }
 
     // 闸门3 字数
-    const [wSoft, wHard] = modelKey === '2.5' ? [3600, 4000] : [2900, 3000]
+    const [wSoft, wHard] = vm.wordBudget || [2900, 3000]
     if (chars > wHard) fails.push(`闸门3 段${segNo}：字数 ${chars} > ${wHard}`)
     else if (chars > wSoft) warns.push(`闸门3 段${segNo}：字数 ${chars} 接近上限 ${wHard}`)
 

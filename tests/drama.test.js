@@ -147,6 +147,7 @@ test('drama studio API: novel import, full AI pipeline, canvas export, and markd
     assert.equal(presets.status, 200)
     assert.ok(presets.body.directorCards.length >= 75)
     assert.equal(presets.body.defaultLocks.videoModel, '2.5')
+    assert.deepEqual(presets.body.videoModels.map(m => m.value), ['2.5', '2.0', 'muse'])
 
     const recRes = await call('POST', '/api/drama/styles/recommend', { query: '2000年代真实写实盗墓纪录片', top: 4 })
     assert.equal(recRes.status, 200)
@@ -485,6 +486,244 @@ test('drama series plan: AI plan, apply to episodes, and feed into per-episode s
     assert.match(seen.scriptUser, /本集规划：第2集「反击」：夺回祖传铺子/)
     assert.match(seen.scriptUser, /上一集：第1集「退婚」/)
     assert.match(seen.scriptUser, /下一集：第3集「揭底」/)
+  } finally {
+    await app.close()
+    db.close()
+  }
+})
+
+test('drama: Muse 10s model persists locks, groups storyboard sheets <=10s, and clamps canvas video nodes <=10s', async () => {
+  const app = Fastify()
+  const db = new Database(':memory:')
+  const aiConfig = { baseUrl: 'https://mock.local/v1', apiKey: 'test-key', model: 'mock-model' }
+  const seen = {}
+  const mockFetch = async (_url, opts) => {
+    const body = JSON.parse(opts.body)
+    const sys = body.messages?.[0]?.content || ''
+    const user = body.messages?.[1]?.content || ''
+    if (sys.includes('故事板图')) {
+      seen.sheetUser = user
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [{
+            message: {
+              content: JSON.stringify({
+                sheets: [
+                  { seg_no: 1, title: '第一段', prompt: '生成一张 16:9 的故事板图' },
+                  { seg_no: 2, title: '第二段', prompt: '生成一张 16:9 的故事板图' },
+                ],
+              }),
+            },
+          }],
+        }),
+      }
+    }
+    throw new Error(`unexpected prompt: ${sys.slice(0, 40)}`)
+  }
+  registerCanvas(app, db)
+  registerDrama(app, db, { fetchImpl: mockFetch })
+  await app.ready()
+  const call = async (method, url, payload) => {
+    const r = await app.inject({ method, url, payload })
+    let body
+    try { body = r.json() } catch { body = r.body }
+    return { status: r.statusCode, body }
+  }
+  try {
+    const created = await call('POST', '/api/drama/projects', {
+      source_type: 'idea',
+      title: 'Muse 荒岛测试',
+      idea_text: '荒岛求生',
+      aspect_ratio: '16:9',
+      locks: { videoModel: 'muse', visualBase: '真人实拍质感', directorCardId: '26' },
+    })
+    assert.equal(created.status, 200)
+    assert.equal(created.body.project.locks.videoModel, 'muse')
+    const pid = created.body.project.id
+    const eid = created.body.episodes[0].id
+
+    // 新增两镜（7s + 6s = 13s > 10s），应自动拆成 2 段故事板图
+    await call('POST', `/api/drama/projects/${pid}/episodes/${eid}/shots`, {
+      shot_code: 'SHOT-EP001-001', title: '镜1', duration_sec: 7, action_desc: '破水抓门', first_frame_prompt: '海面首帧', video_prompt: '镜头跟拍',
+    })
+    await call('POST', `/api/drama/projects/${pid}/episodes/${eid}/shots`, {
+      shot_code: 'SHOT-EP001-002', title: '镜2', duration_sec: 12, action_desc: '爬上沙滩', first_frame_prompt: '沙滩首帧', video_prompt: '镜头缓推',
+    })
+
+    const sheetRes = await call('POST', `/api/drama/projects/${pid}/episodes/${eid}/ai/storyboard-sheets`, { config: aiConfig })
+    assert.equal(sheetRes.status, 200)
+    assert.equal(sheetRes.body.sheets.length, 2)
+    assert.match(seen.sheetUser, /Muse 视频（单段上限 10 秒）/)
+
+    // 发送到无限画布：12s 分镜应被夹紧到 <=10s（Muse 最大 10s）
+    const canvasRes = await call('POST', `/api/drama/projects/${pid}/episodes/${eid}/to-canvas`, {})
+    assert.equal(canvasRes.status, 200)
+    const canvasDetail = await call('GET', `/api/canvases/${canvasRes.body.canvasId}`)
+    const videoNodes = canvasDetail.body.nodes.filter(n => n.type === 'video')
+    assert.equal(videoNodes.length, 2)
+    for (const vn of videoNodes) {
+      assert.ok(Number(vn.data.seconds) <= 10, `expected <=10s, got ${vn.data.seconds}`)
+    }
+
+    // 机检标签应显示 Muse 视频而非 Seedance muse
+    const checkRes = await call('POST', `/api/drama/projects/${pid}/episodes/${eid}/check`, {})
+    assert.equal(checkRes.status, 200)
+    const feedCheck = checkRes.body.checks.find(c => c.key === 'feed')
+    assert.equal(feedCheck.label, '投喂闸门（Muse 视频）')
+  } finally {
+    await app.close()
+    db.close()
+  }
+})
+
+test('drama: rewrite-scheme updates scene prompts in-place without deleting characters or changing IDs', async () => {
+  const app = Fastify()
+  const db = new Database(':memory:')
+  const aiConfig = { baseUrl: 'https://mock.local/v1', apiKey: 'test-key', model: 'mock-model' }
+  const mockFetch = async (_url, opts) => {
+    const body = JSON.parse(opts.body)
+    const user = body.messages?.[1]?.content || ''
+    const idMatch = user.match(/id="([^"]+)"/)
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              scenes: [{
+                id: idMatch?.[1],
+                outfit_or_layout: '16:9 五宫格无人空镜',
+                wiringControl: '锁定五宫格空间结构与四向视角',
+                image_prompt: '16:9 横屏，全图共 5 格，左 2/3 无剖面高角全景 + 右 1/3 纵向正面/背面/左侧/右侧四向无人空镜，纯无人空镜。真实实拍旧炕屋。禁止：人物、彩棋人偶、3D正交等轴测沙盘模型、水印。',
+              }],
+            }),
+          },
+        }],
+      }),
+    }
+  }
+  registerDrama(app, db, { fetchImpl: mockFetch })
+  await app.ready()
+  const call = async (method, url, payload) => {
+    const r = await app.inject({ method, url, payload })
+    let body
+    try { body = r.json() } catch { body = r.body }
+    return { status: r.statusCode, body }
+  }
+  try {
+    const created = await call('POST', '/api/drama/projects', {
+      source_type: 'idea',
+      title: '切方案测试',
+      idea_text: '炕屋戏',
+      locks: { sceneScheme: '双图方案C+', visualBase: '真人实拍质感' },
+    })
+    const pid = created.body.project.id
+    const scene = await call('POST', `/api/drama/projects/${pid}/assets`, {
+      kind: 'scene',
+      name: '项家炕屋',
+      appearance: '东北农舍单间',
+      image_prompt: '16:9 横屏单幅45°正交等轴测实景空间图，内部用纯色无五官圆头彩棋人偶标出人物初始位置。',
+      extra: { assetNo: '图1' },
+    })
+    const char = await call('POST', `/api/drama/projects/${pid}/assets`, {
+      kind: 'character',
+      name: '项云峰',
+      appearance: '16岁少年',
+      image_prompt: '16:9 四格角色板',
+      extra: { assetNo: '图2' },
+    })
+
+    const rewritten = await call('POST', `/api/drama/projects/${pid}/assets/rewrite-scheme`, { config: aiConfig })
+    assert.equal(rewritten.status, 200)
+    assert.equal(rewritten.body.rewritten, 1)
+    assert.equal(rewritten.body.assets.length, 2)
+    const nextScene = rewritten.body.assets.find(a => a.id === scene.body.id)
+    const nextChar = rewritten.body.assets.find(a => a.id === char.body.id)
+    assert.ok(nextScene)
+    assert.ok(nextChar)
+    assert.equal(nextScene.extra.assetNo, '图1')
+    assert.match(nextScene.image_prompt, /全图共 5 格/)
+    assert.equal(nextChar.image_prompt, '16:9 四格角色板')
+  } finally {
+    await app.close()
+    db.close()
+  }
+})
+
+test('drama incremental assets: passes existing character memory marks for anti-collision', async () => {
+  const db = new Database(':memory:')
+  const app = Fastify()
+  const aiConfig = { baseUrl: 'https://api.example.com/v1', apiKey: 'test-key', model: 'gpt-4o-mini' }
+  let seenUserPrompt = ''
+  let seenSysPrompt = ''
+  const mockFetch = async (_url, init) => {
+    const body = JSON.parse(init.body)
+    seenSysPrompt = body.messages?.[0]?.content || ''
+    seenUserPrompt = body.messages?.[1]?.content || ''
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              characters: [{
+                name: '王显声',
+                ageAnchor: '60~64岁',
+                bodyAnchor: '170cm·65kg，7头身',
+                identityTriplet: '清癯长方脸+后梳灰白短发+灰褐短夹克',
+                antiDrift: '双眉完整无断眉，左颧下方极浅旧斑为唯一面部记忆点',
+                appearance: '60岁清癯长方脸老者，双眉完整，左颧下方极浅旧斑',
+                outfit_or_layout: '灰褐短夹克与深灰直筒裤',
+                lock_phrase: '60岁王显声，清癯长方脸，双眉完整，左颧下淡色旧斑',
+                voice_desc: 'An older calm male baritone voice.',
+                voiceLabel: 'Older male, low, measured',
+                wiringControl: '锁定脸型与服装',
+                wiringNotControl: '动作与光影',
+                image_prompt: '16:9 横屏整板，全图共 4 格，纯浅灰无缝背景，王显声，双眉完整无缺口，左颧下方极浅旧斑',
+              }],
+              scenes: [],
+              props: [],
+            }),
+          },
+        }],
+      }),
+    }
+  }
+  registerDrama(app, db, { fetchImpl: mockFetch })
+  await app.ready()
+  const call = async (method, url, payload) => {
+    const r = await app.inject({ method, url, payload })
+    let body
+    try { body = r.json() } catch { body = r.body }
+    return { status: r.statusCode, body }
+  }
+  try {
+    const created = await call('POST', '/api/drama/projects', {
+      source_type: 'idea',
+      title: '排重测试',
+      idea_text: '师徒对话',
+    })
+    const pid = created.body.project.id
+    const epId = created.body.episodes[0].id
+    await call('PUT', `/api/drama/projects/${pid}/episodes/${epId}`, {
+      script_md: '# EP004 入伙\n\n人物：项云峰、王显声\n\n## EP004-SC001 外 · 街口 · 日\n\n王显声（平静）：跟我干。',
+    })
+    await call('POST', `/api/drama/projects/${pid}/assets`, {
+      kind: 'character',
+      name: '项云峰',
+      appearance: '16岁窄长脸少年，右眉尾浅缺口',
+      lock_phrase: '项云峰，窄长脸尖圆下巴，右眉尾浅缺口',
+      image_prompt: '16:9 四格纯图板，项云峰，右眉尾浅缺口',
+      extra: { assetNo: '图2' },
+    })
+    const res = await call('POST', `/api/drama/projects/${pid}/episodes/${epId}/ai/assets`, { config: aiConfig })
+    assert.equal(res.status, 200)
+    assert.equal(res.body.incremental, true)
+    assert.equal(res.body.added, 1)
+    assert.match(seenSysPrompt, /跨角色排异铁律/)
+    assert.match(seenUserPrompt, /全剧角色面部排重禁区/)
+    assert.match(seenUserPrompt, /右眉尾浅缺口/)
   } finally {
     await app.close()
     db.close()

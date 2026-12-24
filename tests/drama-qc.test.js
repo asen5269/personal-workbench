@@ -11,9 +11,10 @@ import {
   autofixFeedText,
 } from '../server/lib/drama-qc.js'
 import { buildBoardHtml } from '../server/lib/drama-board.js'
-import { DIRECTOR_CARDS, findDirectorCard, recommendDirectorCards } from '../server/lib/drama-presets.js'
+import { DIRECTOR_CARDS, findDirectorCard, findVideoModel, normalizeLocks, recommendDirectorCards } from '../server/lib/drama-presets.js'
 import { sanitizeDramaImagePrompt } from '../src/utils/drama-prompt.js'
-import { buildAssetBlocksMd } from '../server/lib/drama.js'
+import { buildAssetBlocksMd, buildSynthesizedFeedMd } from '../server/lib/drama.js'
+import { videoDurationBounds } from '../src/state/canvas.js'
 
 test('drama-prompt: sanitizeDramaImagePrompt strips scheme meta annotations and engineering tags', () => {
   const dirty = [
@@ -197,4 +198,94 @@ test('drama-presets: 77 built-in style cards, no director names in prompt fields
   assert.equal(recCombat.vfxHigh, true)
   assert.ok(recCombat.excluded.some(e => e.id === '10'))
   assert.equal(recCombat.candidates[0].id, '65')
+})
+
+test('drama videoModel: Muse 10s model spec, QC gate, synthesized feed, board, and canvas duration bounds', () => {
+  // 1. 锁归一化：兼容 Seedance 2.5 / 2.0 与 Muse，未知值回落 2.5
+  assert.equal(normalizeLocks({ videoModel: '2.5' }).videoModel, '2.5')
+  assert.equal(normalizeLocks({ videoModel: '2.0' }).videoModel, '2.0')
+  assert.equal(normalizeLocks({ videoModel: 'muse' }).videoModel, 'muse')
+  assert.equal(normalizeLocks({ videoModel: 'unknown' }).videoModel, '2.5')
+  assert.equal(findVideoModel('muse').maxSec, 10)
+  assert.equal(findVideoModel('muse').name, 'Muse 视频')
+
+  // 2. 投喂闸门：Muse 超过 10s 或出现 [SFX:]/首尾帧 会拦截
+  const badMuse = [
+    '素材形态：M1',
+    '## 素材接线单',
+    '| 图号 | 名称 | 不控制什么 |',
+    '| @图1 | 主场景 | 动作 |',
+    '',
+    '### 段1（段1/1 · 时长 12s）',
+    '```text',
+    '【画幅风格】16:9 横屏 model=muse-video',
+    '【场景资产】@图1',
+    '【核心人物】@主角',
+    '【站位声明】@主角站在门口，机位侧=左，固定可见锚=木门',
+    '【时间轴分镜】',
+    '00:00-00:06 [镜头1] 中景 · 平视 · 固定。主角推门。声音：[SFX: 门响]。首帧：@图1。台词：【主角（沉声）："走。"】',
+    '00:06-00:12 [镜头2] 近景 · 侧45度 · 缓推。主角回头看向走廊。台词：无。',
+    '【音效】环境音',
+    '【强制禁止项】无字幕水印',
+    '```',
+  ].join('\n')
+  const badRes = checkFeedGate(badMuse, { model: 'muse', assetCount: 1, aspect: '16:9' })
+  assert.equal(badRes.ok, false)
+  assert.match(badRes.output, /C1.*Muse 视频 上限 10s/)
+  assert.match(badRes.output, /C5.*Muse 视频/)
+  assert.match(badRes.output, /C8.*Muse 视频/)
+
+  // 3. 合法 10s 2 镜 Muse 投喂段：通过且不误报「节奏偏慢」
+  const goodMuse = [
+    '素材形态：M1',
+    '## 素材接线单',
+    '| 图号 | 名称 | 不控制什么 |',
+    '| @图1 | 主场景 | 动作 |',
+    '',
+    '### 段1（段1/1 · 时长 10s）',
+    '```text',
+    '【画幅风格】16:9 横屏 model=muse-video',
+    '【场景资产】@图1',
+    '【核心人物】@主角',
+    '【站位声明】@主角站在门口，机位侧=左，固定可见锚=木门',
+    '【时间轴分镜】',
+    '00:00-00:05 [镜头1] 中景 · 侧45度 · 固定。主角推开木门迈入大厅。声音：木门吱呀声。台词：【主角（沉声）："走吧。"】',
+    '00:05-00:10 [镜头2] 近景 · 侧45度 · 缓推。主角停步环视四周并收紧手指。声音：脚步回响。台词：无。',
+    '【音效】自然环境音',
+    '【强制禁止项】禁字幕、禁水印',
+    '```',
+  ].join('\n')
+  const goodRes = checkFeedGate(goodMuse, { model: 'muse', assetCount: 1, aspect: '16:9' })
+  assert.equal(goodRes.ok, true, goodRes.output)
+  assert.doesNotMatch(goodRes.output, /节奏偏慢/)
+
+  // 4. 合成投喂稿按 Muse 10s 上限自动切段（7s + 6s 拆成 2 段，不超 10s）
+  const synth = buildSynthesizedFeedMd({
+    project: { title: '荒岛测试', aspect_ratio: '16:9', locks: { videoModel: 'muse', directorCardId: '26' }, style_bible: {} },
+    episode: { ep_no: 1, feed_md: '' },
+    assets: [{ id: 's1', kind: 'scene', name: '沙滩', extra: { assetNo: '图1' } }],
+    shots: [
+      { id: 'sh1', duration_sec: 7, shot_size: '中景', camera_move: '固定', start_state: '站在沙滩', action_desc: '望向海面', asset_ids: ['s1'] },
+      { id: 'sh2', duration_sec: 6, shot_size: '近景', camera_move: '缓推', start_state: '蹲下检查', action_desc: '打开急救包', asset_ids: ['s1'] },
+    ],
+  })
+  assert.match(synth, /### 段1（段1\/2 · 时长 7s）/)
+  assert.match(synth, /### 段2（段2\/2 · 时长 6s）/)
+  assert.match(synth, /model=muse-video/)
+
+  // 5. 离线 HTML 看板正确显示「Muse 视频」，不出现「Seedance muse」
+  const html = buildBoardHtml({
+    project: { title: '荒岛测试', aspect_ratio: '16:9', locks: { videoModel: 'muse' }, style_bible: {} },
+    episode: { ep_no: 1, script_md: '# EP001', feed_md: goodMuse },
+    assets: [{ id: 's1', kind: 'scene', name: '沙滩', extra: { assetNo: '图1' }, image_prompt: 'prompt' }],
+    shots: [],
+    bundle: {},
+  })
+  assert.match(html, /Muse 视频/)
+  assert.doesNotMatch(html, /Seedance muse/i)
+
+  // 6. 无限画布时长范围：Muse 限制 4-10s，Seedance 2.5 / 2.0 保持原样
+  assert.deepEqual(videoDurationBounds('muse-video'), { min: 4, max: 10 })
+  assert.deepEqual(videoDurationBounds('seedance-2.5'), { min: 4, max: 30 })
+  assert.deepEqual(videoDurationBounds('seedance-2.0'), { min: 4, max: 15 })
 })

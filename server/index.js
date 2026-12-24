@@ -24,11 +24,16 @@ import { registerTranscribe } from './lib/transcribe.js'
 import { registerPet } from './lib/pet.js'
 import { registerPetStudio } from './lib/pet-studio.js'
 import { registerCanvas } from './lib/canvas.js'
+import { registerCanvasAgent } from './lib/canvas-agent.js'
+import { registerAgentStudio } from './lib/agent-studio.js'
 import { registerAiAssets } from './lib/ai-assets.js'
 import { registerNovel } from './lib/novel.js'
 import { registerDrama } from './lib/drama.js'
 import { registerFinance } from './lib/finance.js'
 import { registerKnowledge } from './lib/knowledge.js'
+import { registerMcp } from './lib/mcp.js'
+import { registerMcpFlow } from './lib/mcp-flow.js'
+import { registerMcpExpose } from './lib/mcp-expose.js'
 import Fastify from 'fastify'
 import Database from 'better-sqlite3'
 import { join } from 'node:path'
@@ -77,14 +82,19 @@ registerPersonal(app, db, settings)
 const history=registerParseHistory(app,db)
 registerTranscribe(app,db)
 registerRewrite(app, { history: registerRewriteHistory(app, db) })
-registerImageStudio(app, db)
+const mcp = registerMcp(app, db)
+const mcpFlow = registerMcpFlow(app, mcp)
+registerMcpExpose(app, db, settings)
+registerImageStudio(app, db, { mcpFlow })
 registerCanvas(app, db)
+registerCanvasAgent(app, db)
+registerAgentStudio(app, db)
 registerAiAssets(app, db)
 registerNovel(app, db)
 registerDrama(app, db)
 registerFinance(app, db)
 registerKnowledge(app, db, { settings })
-registerVideoStudio(app, db)
+registerVideoStudio(app, db, { mcpFlow })
 const petStore = registerPet(app)
 registerPetStudio(app, { petStore })
 registerDownloadJobs(app, { parseMedia, prepareMedia, platformReferer, history })
@@ -130,8 +140,7 @@ function shutdown(signal) {
   app.log.info({ signal }, '收到退出信号，正在优雅关闭服务')
   const forceExit = setTimeout(() => process.exit(0), 2500)
   forceExit.unref()
-  app.close()
-    .catch(error => app.log.error(error))
+  Promise.allSettled([app.close(), mcp.dispose()])
     .finally(() => {
       try { db.close() } catch {}
       process.exit(0)

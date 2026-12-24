@@ -1,11 +1,12 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { IconDownload, IconUpload, IconRestore, IconTrash, IconDatabase } from '@tabler/icons-vue'
+import { IconDownload, IconUpload, IconRestore, IconTrash, IconDatabase, IconDatabaseExport } from '@tabler/icons-vue'
 import { syncClientSettings, applyClientSettings } from '../../state/client-settings.js'
 
 const items = ref([]), directory = ref(''), loading = ref(true), busy = ref(''), problem = ref(''), fileInput = ref(null)
 const kinds = { auto: '自动', manual: '手动', 'before-restore': '恢复前' }
+const kindClass = { auto: 'is-active', manual: 'is-success', 'before-restore': 'is-warn' }
 
 async function api(url, options) {
   const response = await fetch(url, options)
@@ -83,41 +84,52 @@ const remove = item => run('delete:' + item.name, async () => {
 </script>
 
 <template>
-  <div class="backup-settings">
-    <div class="settings-panel">
-      <div class="settings-panel-text">
-        <strong>导出与导入</strong>
-        <span>备份包含待办、笔记、客户档案、信息管理、书签、倒数日、订阅源和界面偏好。资料库文件与书架电子书不在其中，请另外保存。</span>
+  <div class="stg-stack">
+    <div class="stg-banner is-column">
+      <div class="stg-banner-top">
+        <span class="stg-banner-icon" aria-hidden="true"><IconDatabaseExport :size="20" /></span>
+        <div class="stg-banner-text">
+          <strong>导出与导入</strong>
+          <span>包含待办、笔记、客户档案、信息管理、书签、倒数日、订阅源与界面偏好。资料库文件与书架电子书不在其中，请另外保存。</span>
+        </div>
       </div>
-      <div class="settings-panel-actions">
+      <div class="stg-banner-actions">
         <el-button type="primary" :loading="busy === 'export'" @click="exportNow"><IconDownload :size="15" />导出备份</el-button>
         <el-button :loading="busy === 'upload'" @click="pick"><IconUpload :size="15" />从文件恢复</el-button>
         <input ref="fileInput" type="file" accept=".zip,.db" hidden @change="restoreFile" />
       </div>
     </div>
 
-    <div class="backup-list-head">
-      <div>
-        <strong>自动备份</strong>
-        <small>每天自动备份一次，保留最近 14 份</small>
-      </div>
-      <el-button text type="primary" :loading="busy === 'backup'" @click="backupNow"><IconDatabase :size="15" />立即备份</el-button>
-    </div>
-    <p v-if="loading" class="settings-muted" role="status">正在读取…</p>
-    <el-alert v-else-if="problem" :title="problem" type="error" :closable="false" show-icon />
-    <p v-else-if="!items.length" class="settings-muted">还没有备份。启动一分钟后会自动备份第一份。</p>
-    <ul v-else class="backup-list">
-      <li v-for="item in items" :key="item.name">
-        <span class="backup-kind" :class="'is-' + item.kind">{{ kinds[item.kind] }}</span>
-        <span class="backup-time">{{ time(item.created) }}</span>
-        <span class="backup-size">{{ size(item.size) }}</span>
-        <span class="backup-actions">
-          <el-button text size="small" :aria-label="'下载 ' + item.name" @click="download('/api/backup/files/' + encodeURIComponent(item.name))"><IconDownload :size="15" /></el-button>
-          <el-button text size="small" :loading="busy === 'restore:' + item.name" :aria-label="'用 ' + item.name + ' 恢复'" @click="restoreFrom(item)"><IconRestore :size="15" />恢复</el-button>
-          <el-button text size="small" type="danger" :aria-label="'删除 ' + item.name" @click="remove(item)"><IconTrash :size="15" /></el-button>
+    <div class="stg-section">
+      <div class="stg-section-head">
+        <span class="stg-section-title">
+          自动备份记录
+          <span class="stg-section-sub">每天自动备份一次，保留最近 14 份</span>
         </span>
-      </li>
-    </ul>
-    <p v-if="directory" class="config-hint backup-directory">备份目录：{{ directory }}</p>
+        <el-button text type="primary" size="small" :loading="busy === 'backup'" @click="backupNow"><IconDatabase :size="14" />立即备份</el-button>
+      </div>
+
+      <el-alert v-if="problem" :title="problem" type="error" :closable="false" show-icon />
+      <div v-else class="stg-card">
+        <div v-if="loading" class="stg-empty" role="status">正在读取备份记录…</div>
+        <div v-else-if="!items.length" class="stg-empty">还没有备份。应用启动一分钟后会自动创建第一份备份。</div>
+        <template v-else>
+          <div v-for="item in items" :key="item.name" class="stg-list-row">
+            <span class="stg-pill" :class="kindClass[item.kind] || 'is-muted'">{{ kinds[item.kind] }}</span>
+            <div class="stg-list-main">
+              <strong class="stg-tabular">{{ time(item.created) }}</strong>
+            </div>
+            <span class="stg-note stg-tabular">{{ size(item.size) }}</span>
+            <div class="stg-row-actions">
+              <el-button text size="small" :aria-label="'下载 ' + item.name" title="下载" @click="download('/api/backup/files/' + encodeURIComponent(item.name))"><IconDownload :size="15" /></el-button>
+              <el-button text size="small" :loading="busy === 'restore:' + item.name" :aria-label="'用 ' + item.name + ' 恢复'" @click="restoreFrom(item)"><IconRestore :size="15" />恢复</el-button>
+              <el-button text size="small" type="danger" :aria-label="'删除 ' + item.name" title="删除" @click="remove(item)"><IconTrash :size="15" /></el-button>
+            </div>
+          </div>
+        </template>
+      </div>
+    </div>
+
+    <p v-if="directory" class="stg-note is-mono">备份目录：{{ directory }}</p>
   </div>
 </template>

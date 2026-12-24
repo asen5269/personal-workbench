@@ -3,7 +3,7 @@
 // 顶部两端布局：左侧为参考素材托盘（已连线的文本/笔记、图片缩略图 + 序号 + 「+」上传参考图），右侧为放大弹窗按钮；下方为 TipTap 内联标签编辑器。
 import { computed, inject, nextTick, ref, watch } from 'vue'
 import { ElTooltip } from 'element-plus'
-import { IconMaximize, IconPlus, IconX, IconAlignLeft, IconLoader2 } from '@tabler/icons-vue'
+import { IconMaximize, IconPlus, IconX, IconAlignLeft, IconLoader2, IconPhotoEdit } from '@tabler/icons-vue'
 import AppDialog from '../AppDialog.vue'
 import CanvasPromptEditor from './CanvasPromptEditor.vue'
 
@@ -13,8 +13,9 @@ const props = defineProps({
   placeholder: String,
   ariaLabel: String,
   first: Boolean,
+  canEditSelf: Boolean,
 })
-defineEmits(['update:modelValue'])
+defineEmits(['update:modelValue', 'enable-edit-self'])
 
 const canvas = inject('canvas')
 const expanded = ref(false)
@@ -85,7 +86,7 @@ async function onPickRefFiles(event) {
           </button>
         </div>
 
-        <div v-for="item in refs" :key="item.id" class="canvas-ref-item">
+        <div v-for="item in refs" :key="item.id" class="canvas-ref-item" :class="{ 'is-self': item.isSelf }">
           <button
             type="button"
             class="canvas-ref-thumb"
@@ -95,12 +96,24 @@ async function onPickRefFiles(event) {
             @click="insertRef(item.index)"
           >
             <img :src="item.url" :alt="item.name" loading="lazy" draggable="false" />
-            <span class="canvas-ref-badge">{{ item.index }}</span>
+            <span class="canvas-ref-badge" :class="{ 'is-self': item.isSelf }">{{ item.isSelf ? `${item.index}·底图` : item.index }}</span>
           </button>
-          <button type="button" class="canvas-ref-remove" aria-label="移除参考图连线" @click.stop="unlink(item.id)">
+          <button type="button" class="canvas-ref-remove" :aria-label="item.isSelf ? '取消以当前图为底图（改回文生图）' : '移除参考图连线'" @click.stop="unlink(item.id)">
             <IconX :size="10" />
           </button>
         </div>
+
+        <ElTooltip v-if="canEditSelf" content="把当前卡片的图片作为底图进行图生图修改">
+          <button
+            type="button"
+            class="canvas-ref-self-btn"
+            aria-label="基于当前图编辑"
+            @click="$emit('enable-edit-self')"
+          >
+            <IconPhotoEdit :size="14" aria-hidden="true" />
+            <span>改此图</span>
+          </button>
+        </ElTooltip>
 
         <button
           type="button"

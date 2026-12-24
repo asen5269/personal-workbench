@@ -33,6 +33,7 @@ function sheetStale(sheet) {
 }
 const anyStale = computed(() => sheets.value.some(sheetStale))
 const selectedId = ref('')
+const inspectorTab = ref('detail') // 'detail' | 'prompt'
 const uploadShotId = ref('')
 const uploadInput = ref(null)
 
@@ -248,93 +249,136 @@ function onFileChange(e) {
         </table>
       </section>
 
-      <!-- 右侧分镜精修检查器 -->
-      <aside v-if="selectedShot" class="drama-panel ds-inspector">
-        <div class="drama-panel-head">
-          <div class="drama-tags">
+      <!-- 右侧分镜精修检查器：单行顶栏 + 双 Tab + 固定底栏 -->
+      <aside v-if="selectedShot" class="drama-panel ds-inspector ds-inspector-tabbed">
+        <div class="drama-panel-head ds-inspector-head">
+          <div class="drama-tags ds-inspector-title-group">
             <span class="drama-badge">{{ selectedShot.shot_code }}</span>
-            <h3>镜头详情</h3>
+            <h3 :title="selectedShot.title || '镜头详情'">{{ selectedShot.title || '镜头详情' }}</h3>
           </div>
-          <div class="drama-head-actions">
-            <el-button size="small" type="primary" @click="emit('save-shot', selectedShot)"><IconDeviceFloppy :size="14" />保存</el-button>
-            <el-button size="small" type="danger" plain @click="emit('delete-shot', selectedShot); selectedId = ''"><IconTrash :size="14" /></el-button>
-            <el-button size="small" text @click="selectedId = ''"><IconX :size="15" /></el-button>
+          <div class="drama-head-actions ds-inspector-head-actions">
+            <el-button size="small" text type="danger" aria-label="删除镜头" title="删除镜头" @click="emit('delete-shot', selectedShot); selectedId = ''">
+              <IconTrash :size="15" />
+            </el-button>
+            <el-button size="small" text aria-label="关闭" title="关闭" @click="selectedId = ''"><IconX :size="15" /></el-button>
           </div>
         </div>
 
-        <div class="drama-preview-box" :class="{ 'is-portrait': project.aspect_ratio === '9:16' }">
-          <img v-if="selectedShot.image_url" :src="selectedShot.image_url" :alt="selectedShot.title" @click="emit('preview', selectedShot.image_url)" />
-          <span v-else>尚未生成首帧图</span>
+        <div class="ds-inspector-tabs" role="tablist">
+          <button type="button" role="tab" :aria-selected="inspectorTab === 'detail'" :class="{ 'is-active': inspectorTab === 'detail' }" @click="inspectorTab = 'detail'">
+            镜头设定
+          </button>
+          <button type="button" role="tab" :aria-selected="inspectorTab === 'prompt'" :class="{ 'is-active': inspectorTab === 'prompt' }" @click="inspectorTab = 'prompt'">
+            提示词
+          </button>
         </div>
 
-        <div class="drama-head-actions">
-          <el-button size="small" @click="triggerUpload(selectedShot)"><IconUpload :size="14" />上传首帧图</el-button>
-          <el-button size="small" type="primary" :loading="busyImageKeys.includes(`shot:${selectedShot.id}`)" @click="emit('generate-shot-image', selectedShot)">
-            <IconPhoto :size="14" />AI 生成首帧（挂参考图）
+        <!-- Tab 1：镜头设定 -->
+        <div v-show="inspectorTab === 'detail'" class="ds-inspector-body">
+          <div class="ds-inspector-preview" :class="{ 'is-portrait': project.aspect_ratio === '9:16' }">
+            <img v-if="selectedShot.image_url" :src="selectedShot.image_url" :alt="selectedShot.title" @click="emit('preview', selectedShot.image_url)" />
+            <div v-else class="ds-inspector-empty">
+              <span>尚未生成首帧图</span>
+              <div class="ds-inspector-empty-actions">
+                <el-button size="small" plain @click="triggerUpload(selectedShot)"><IconUpload :size="14" />上传首帧图</el-button>
+                <el-button size="small" type="primary" plain :loading="busyImageKeys.includes(`shot:${selectedShot.id}`)" @click="emit('generate-shot-image', selectedShot)">
+                  <IconPhoto :size="14" />立即生成
+                </el-button>
+              </div>
+            </div>
+          </div>
+
+          <div class="drama-form-grid">
+            <div class="drama-field">
+              <label>镜头标题</label>
+              <el-input v-model="selectedShot.title" />
+            </div>
+            <div class="drama-field">
+              <label>场次号</label>
+              <el-input v-model="selectedShot.scene_ref" />
+            </div>
+            <div class="drama-field">
+              <label>时长（秒）</label>
+              <el-input-number v-model="selectedShot.duration_sec" :min="1" :max="60" style="width:100%" />
+            </div>
+            <div class="drama-field">
+              <label>运镜</label>
+              <el-input v-model="selectedShot.camera_move" />
+            </div>
+            <div class="drama-field is-full">
+              <label>景别 / 焦段 / 机位角度</label>
+              <el-input v-model="selectedShot.shot_size" />
+            </div>
+            <div class="drama-field is-full">
+              <label>出场绑定资产（生图自动携带参考图）</label>
+              <el-select v-model="selectedShot.asset_ids" multiple collapse-tags collapse-tags-tooltip :max-collapse-tags="2" placeholder="选择出场资产">
+                <el-option v-for="a in assets" :key="a.id" :value="a.id" :label="`@${a.extra?.assetNo || ''} ${a.name}`" />
+              </el-select>
+            </div>
+            <div class="drama-field is-full">
+              <label>起点定格</label>
+              <el-input v-model="selectedShot.start_state" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" />
+            </div>
+            <div class="drama-field is-full">
+              <label>镜内动作</label>
+              <el-input v-model="selectedShot.action_desc" type="textarea" :autosize="{ minRows: 3, maxRows: 6 }" />
+            </div>
+            <div class="drama-field is-full">
+              <label>终点收尾</label>
+              <el-input v-model="selectedShot.end_state" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" />
+            </div>
+            <div class="drama-field is-full">
+              <label>台词与声音</label>
+              <el-input v-model="selectedShot.audio_desc" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" />
+            </div>
+            <div class="drama-field is-full">
+              <label>后期叠字（可选，不进底图）</label>
+              <el-input v-model="selectedShot.screen_text" placeholder="如：下滑解锁第2集" />
+            </div>
+            <div class="drama-field is-full">
+              <div class="drama-prompt-head">
+                <button type="button" class="ds-link-btn" @click="inspectorTab = 'prompt'">
+                  首帧与视频提示词（首帧 {{ (selectedShot.first_frame_prompt || '').length }} 字 · 视频 {{ (selectedShot.video_prompt || '').length }} 字）→ 编辑
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2：提示词 -->
+        <div v-show="inspectorTab === 'prompt'" class="ds-inspector-body">
+          <div class="drama-form-grid">
+            <div class="drama-field is-full">
+              <div class="drama-prompt-head">
+                <span>首帧图片提示词（{{ (selectedShot.first_frame_prompt || '').length }} 字）</span>
+                <el-button size="small" text @click="emit('copy', selectedShot.first_frame_prompt, '首帧提示词')"><IconCopy :size="13" />复制</el-button>
+              </div>
+              <el-input v-model="selectedShot.first_frame_prompt" type="textarea" :autosize="{ minRows: 6, maxRows: 12 }" />
+            </div>
+            <div class="drama-field is-full">
+              <div class="drama-prompt-head">
+                <span>视频动态提示词（{{ (selectedShot.video_prompt || '').length }} 字）</span>
+                <el-button size="small" text @click="emit('copy', selectedShot.video_prompt, '视频提示词')"><IconCopy :size="13" />复制</el-button>
+              </div>
+              <el-input v-model="selectedShot.video_prompt" type="textarea" :autosize="{ minRows: 6, maxRows: 12 }" />
+            </div>
+          </div>
+        </div>
+
+        <div class="ds-inspector-foot">
+          <el-button class="ds-foot-start" plain title="上传或替换首帧图" @click="triggerUpload(selectedShot)">
+            <IconUpload :size="15" />上传
           </el-button>
-        </div>
-
-        <div class="drama-form-grid">
-          <div class="drama-field">
-            <label>镜头标题</label>
-            <el-input v-model="selectedShot.title" />
-          </div>
-          <div class="drama-field">
-            <label>场次号</label>
-            <el-input v-model="selectedShot.scene_ref" />
-          </div>
-          <div class="drama-field">
-            <label>时长（秒）</label>
-            <el-input-number v-model="selectedShot.duration_sec" :min="1" :max="60" style="width:100%" />
-          </div>
-          <div class="drama-field">
-            <label>运镜</label>
-            <el-input v-model="selectedShot.camera_move" />
-          </div>
-          <div class="drama-field is-full">
-            <label>景别 / 焦段 / 机位角度</label>
-            <el-input v-model="selectedShot.shot_size" />
-          </div>
-          <div class="drama-field is-full">
-            <label>出场绑定资产（生图自动携带参考图）</label>
-            <el-select v-model="selectedShot.asset_ids" multiple collapse-tags placeholder="选择出场资产">
-              <el-option v-for="a in assets" :key="a.id" :value="a.id" :label="`@${a.extra?.assetNo || ''} ${a.name}`" />
-            </el-select>
-          </div>
-          <div class="drama-field is-full">
-            <label>起点定格</label>
-            <el-input v-model="selectedShot.start_state" />
-          </div>
-          <div class="drama-field is-full">
-            <label>镜内动作</label>
-            <el-input v-model="selectedShot.action_desc" type="textarea" :rows="2" />
-          </div>
-          <div class="drama-field is-full">
-            <label>终点收尾</label>
-            <el-input v-model="selectedShot.end_state" />
-          </div>
-          <div class="drama-field is-full">
-            <label>台词与声音</label>
-            <el-input v-model="selectedShot.audio_desc" type="textarea" :rows="2" />
-          </div>
-          <div class="drama-field is-full">
-            <label>后期叠字（可选，不进底图）</label>
-            <el-input v-model="selectedShot.screen_text" />
-          </div>
-          <div class="drama-field is-full">
-            <div class="drama-prompt-head">
-              <span>首帧图片提示词</span>
-              <el-button size="small" text @click="emit('copy', selectedShot.first_frame_prompt, '首帧提示词')"><IconCopy :size="13" />复制</el-button>
-            </div>
-            <el-input v-model="selectedShot.first_frame_prompt" type="textarea" :rows="4" />
-          </div>
-          <div class="drama-field is-full">
-            <div class="drama-prompt-head">
-              <span>视频动态提示词</span>
-              <el-button size="small" text @click="emit('copy', selectedShot.video_prompt, '视频提示词')"><IconCopy :size="13" />复制</el-button>
-            </div>
-            <el-input v-model="selectedShot.video_prompt" type="textarea" :rows="4" />
-          </div>
+          <el-button @click="emit('save-shot', selectedShot)">
+            <IconDeviceFloppy :size="15" />保存
+          </el-button>
+          <el-button
+            type="primary"
+            :loading="busyImageKeys.includes(`shot:${selectedShot.id}`)"
+            @click="emit('generate-shot-image', selectedShot)"
+          >
+            <IconPhoto v-if="!busyImageKeys.includes(`shot:${selectedShot.id}`)" :size="15" />{{ selectedShot.image_url ? '重绘首帧' : 'AI 生成首帧' }}
+          </el-button>
         </div>
       </aside>
     </div>

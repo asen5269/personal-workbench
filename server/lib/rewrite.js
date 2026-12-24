@@ -549,8 +549,8 @@ export function cleanBase(config, where = '“设置 → API 配置”里') {
   const baseUrl = String(config?.baseUrl || '').trim().replace(/\/+$/, '')
   let url
   try { url = new URL(baseUrl) } catch { throw badRequest(`请先在${where}填写接口地址`) }
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw badRequest('接口地址无效')
-  const apiKey = String(config?.apiKey || '').trim()
+  if (!['http:', 'https:', 'mcp:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw badRequest('接口地址无效')
+  const apiKey = String(config?.apiKey || '').trim() || (url.protocol === 'mcp:' ? 'mcp' : '')
   if (!apiKey || apiKey.length > 500) throw badRequest(`请先在${where}填写 API Key`)
   const model = String(config?.model || '').trim()
   if (!model || model.length > 100) throw badRequest(`请先在${where}填写模型名称`)

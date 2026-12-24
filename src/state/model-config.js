@@ -89,16 +89,52 @@ function writeModelPool(kind, pool) {
   if (!payload.items.length) localStorage.removeItem(MODEL_KINDS[kind].key)
   else localStorage.setItem(MODEL_KINDS[kind].key, JSON.stringify(payload))
   modelConfigRevision.value++
+  scheduleMcpModelSync()
 }
 
-export const isConfigured = config => Boolean(config && config.baseUrl && config.apiKey && config.model)
+let mcpSyncTimer = null
+export function collectEnabledModelsSnapshot() {
+  const pick = kind => listEnabledModels(kind).map(item => ({
+    id: item.id,
+    label: item.label || item.model,
+    baseUrl: item.effective.baseUrl,
+    apiKey: item.effective.apiKey,
+    model: item.effective.model,
+    isDefault: Boolean(item.isDefault),
+  }))
+  return { chat: pick('chat'), image: pick('image'), video: pick('video') }
+}
+
+export async function syncModelsToMcpExpose() {
+  if (typeof fetch === 'undefined' || typeof window === 'undefined') return null
+  try {
+    const res = await fetch('/api/mcp/expose/models', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(collectEnabledModelsSnapshot()),
+    })
+    return res.ok ? await res.json() : null
+  } catch {
+    return null
+  }
+}
+
+function scheduleMcpModelSync() {
+  if (typeof window === 'undefined') return
+  clearTimeout(mcpSyncTimer)
+  mcpSyncTimer = setTimeout(() => { syncModelsToMcpExpose() }, 250)
+}
+
+export const isMcpUrl = url => /^mcp:\/\/[a-z0-9][a-z0-9_-]{0,47}$/i.test(String(url || '').trim())
+export const isConfigured = config => Boolean(config && config.baseUrl && config.model && (config.apiKey || isMcpUrl(config.baseUrl)))
 
 function resolveEntry(kind, entry, chatEffective) {
   if (!entry) return empty()
   const baseUrl = entry.inherit ? (chatEffective?.baseUrl || '') : entry.baseUrl
-  const apiKey = entry.inherit ? (chatEffective?.apiKey || '') : entry.apiKey
+  const mcp = isMcpUrl(baseUrl)
+  const apiKey = entry.inherit ? (chatEffective?.apiKey || '') : (entry.apiKey || (mcp ? 'mcp' : ''))
   let host = ''
-  try { host = baseUrl ? new URL(baseUrl).host : '' } catch {}
+  try { host = baseUrl ? (mcp ? `MCP · ${baseUrl.replace(/^mcp:\/\//i, '')}` : new URL(baseUrl).host) : '' } catch {}
   const effective = { id: entry.id, label: entry.label, baseUrl, apiKey, model: entry.model }
   const configured = isConfigured(effective)
   const broken = Boolean(entry.inherit && entry.model && !isConfigured(chatEffective))
@@ -169,10 +205,14 @@ export function validateModelConfig(kind, form) {
   if (!model || model.length > 100) return { error: '请填写模型名称' }
   if (inherit) return { config: { id, label, baseUrl: '', apiKey: '', model, inherit: true, enabled } }
   const baseUrl = String(form.baseUrl || '').trim().replace(/\/+$/, '')
+  if (isMcpUrl(baseUrl)) {
+    const apiKey = String(form.apiKey || '').trim() || 'mcp'
+    return { config: { id, label, baseUrl, apiKey, model, inherit: false, enabled } }
+  }
   try {
     const url = new URL(baseUrl)
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw Error()
-  } catch { return { error: '请填写有效的 HTTP / HTTPS 接口地址，不含查询参数或账号密码' } }
+  } catch { return { error: '请填写有效的 HTTP / HTTPS 接口地址（或 mcp://<服务ID>），不含查询参数或账号密码' } }
   const apiKey = String(form.apiKey || '').trim()
   if (!apiKey) return { error: '请填写 API Key' }
   return { config: { id, label, baseUrl, apiKey, model, inherit: false, enabled } }

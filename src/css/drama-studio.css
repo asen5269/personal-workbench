@@ -1260,6 +1260,7 @@ html.has-wallpaper .workspace-content > main:has(> .drama-page) {
   border-radius: 10px;
   background: color-mix(in srgb, var(--color-ink) 5%, transparent);
   aspect-ratio: 16 / 9;
+  flex-shrink: 0;
   display: grid;
   place-items: center;
   text-align: center;
@@ -1326,7 +1327,7 @@ html.has-wallpaper .workspace-content > main:has(> .drama-page) {
 }
 
 .ds-master-detail.has-inspector {
-  grid-template-columns: minmax(0, 1fr) 360px;
+  grid-template-columns: minmax(0, 1fr) 396px;
 }
 
 .ds-inspector {
@@ -1338,10 +1339,43 @@ html.has-wallpaper .workspace-content > main:has(> .drama-page) {
 
 .ds-inspector.ds-inspector-tabbed {
   top: 8px;
-  max-height: min(670px, calc(100dvh - 280px));
+  max-height: calc(100dvh - 170px);
   overflow: hidden;
   padding: 14px;
   gap: 10px;
+}
+
+.ds-inspector-head {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  gap: 8px;
+}
+
+.ds-inspector-title-group {
+  flex-wrap: nowrap;
+  min-width: 0;
+  flex: 1;
+}
+
+.ds-inspector-title-group .drama-badge {
+  flex-shrink: 0;
+}
+
+.ds-inspector-title-group h3 {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ds-inspector-head-actions {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.ds-inspector-head-actions .el-button + .el-button {
+  margin-left: 0;
 }
 
 .ds-asset-gallery {
@@ -2553,6 +2587,28 @@ html.has-wallpaper .workspace-content > main:has(> .drama-page) {
   font-size: 13px;
   color: #c27a12;
 }
+
+.ds-scheme-mismatch-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  color: #b45309;
+  font-size: 12.5px;
+}
+
+.ds-scheme-mismatch-bar > svg {
+  flex-shrink: 0;
+}
+
+.ds-scheme-mismatch-bar > span {
+  flex: 1 1 260px;
+  line-height: 1.5;
+}
 .ds-sheet-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
@@ -3160,9 +3216,21 @@ html.has-wallpaper .workspace-content > main:has(> .drama-page) {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 10px;
   color: var(--color-muted);
-  font-size: 12px;
+  font-size: 12.5px;
+}
+
+.ds-inspector-empty-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ds-inspector-empty-actions .el-button + .el-button {
+  margin-left: 0;
 }
 
 .ds-wiring-box {
@@ -3204,9 +3272,13 @@ html.has-wallpaper .workspace-content > main:has(> .drama-page) {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding-top: 8px;
+  padding-top: 10px;
   border-top: 1px solid color-mix(in srgb, var(--color-ink) 8%, transparent);
   flex-shrink: 0;
+}
+
+.ds-inspector-foot .ds-foot-start {
+  margin-right: auto;
 }
 
 .ds-inspector-foot .el-button + .el-button {

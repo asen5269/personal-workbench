@@ -12,7 +12,9 @@ import {
   IconMinus, IconPlus, IconMaximize, IconMap2, IconTypography, IconPhoto, IconMovie,
   IconNotebook, IconUpload, IconCopy, IconCopyPlus, IconTrash, IconPlayerPlay,
   IconClipboard, IconSparkles, IconGridDots, IconLayoutAlignLeft, IconLayoutAlignTop,
-  IconArrowRight, IconShare, IconQuestionMark, IconFileImport
+  IconArrowRight, IconArrowDown, IconLayoutGrid, IconSitemap, IconShare, IconQuestionMark,
+  IconFileImport, IconChevronLeft, IconChevronRight, IconDownload, IconExternalLink,
+  IconFocus2, IconEraser,
 } from '@tabler/icons-vue'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/minimap/dist/style.css'
@@ -22,11 +24,16 @@ import CanvasTextNode from '../components/canvas/CanvasTextNode.vue'
 import CanvasImageNode from '../components/canvas/CanvasImageNode.vue'
 import CanvasVideoNode from '../components/canvas/CanvasVideoNode.vue'
 import CanvasNoteNode from '../components/canvas/CanvasNoteNode.vue'
+import CanvasGroupNode from '../components/canvas/CanvasGroupNode.vue'
+import CanvasImageEditDialog from '../components/canvas/CanvasImageEditDialog.vue'
 import CanvasRail from '../components/canvas/CanvasRail.vue'
 import CanvasSwitcher from '../components/canvas/CanvasSwitcher.vue'
 import CanvasMenu from '../components/canvas/CanvasMenu.vue'
 import CanvasEdge from '../components/canvas/CanvasEdge.vue'
-import { loadCanvas, saveCanvas, uploadAsset, listAiImages, listNotes, newId, readFileAsDataUrl, serialize, imageUrl, currentResult, NODE_TYPES, AUTO_HEIGHT } from '../state/canvas.js'
+import CanvasAgentDrawer from '../components/canvas/CanvasAgentDrawer.vue'
+import '../css/canvas-agent.css'
+import { loadCanvas, saveCanvas, uploadAsset, listAiImages, listNotes, newId, readFileAsDataUrl, serialize, imageUrl, currentResult, videoResultsOf, NODE_TYPES, AUTO_HEIGHT } from '../state/canvas.js'
+import { layoutAgentActions, saveAgentPlanState } from '../state/canvas-agent.js'
 import { loadAiAssets } from '../state/ai-assets.js'
 import { createRunner } from '../state/canvas-run.js'
 import { modelConfigRevision } from '../state/model-config.js'
@@ -37,7 +44,7 @@ const SNAP_KEY = 'workbench-canvas-snap'
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp']
 const SAVE_DELAY = 600, HISTORY_LIMIT = 100
 
-const { nodes, edges, setNodes, setEdges, viewport, setViewport, screenToFlowCoordinate, addEdges, onConnect, onConnectStart, onConnectEnd, onEdgeUpdateStart, onEdgeUpdateEnd, onNodesChange, onEdgesChange, onNodeDragStop, onMoveEnd, zoomIn, zoomOut, zoomTo, fitView, updateNodeData } = useVueFlow()
+const { nodes, edges, setNodes, setEdges, viewport, setViewport, screenToFlowCoordinate, addEdges, onConnect, onConnectStart, onConnectEnd, onEdgeUpdateStart, onEdgeUpdateEnd, onNodesChange, onEdgesChange, onNodeDragStop, onMoveEnd, zoomIn, zoomOut, zoomTo, fitView, updateNodeData, updateNodeInternals } = useVueFlow()
 const SNAP_GRID = [20, 20]
 const DELETE_KEYS = ['Backspace', 'Delete']
 const PAN_MIDDLE = [1]
@@ -52,10 +59,165 @@ const snapToGrid = ref(localStorage.getItem(SNAP_KEY) === '1')
 const showShortcuts = ref(false)
 const isSpacePressed = ref(false)
 const menu = ref(null)
+const agentOpen = ref(false)
+const agentMounted = ref(false)
+const agentStreaming = ref(false)
+const agentFocusRequest = ref(null)
+const pulseTimers = new Map()
+
+function openAgent(nodeId = '', marks = []) {
+  agentMounted.value = true
+  agentOpen.value = true
+  if (nodeId) {
+    agentFocusRequest.value = {
+      nodeId,
+      ...(Array.isArray(marks) && marks.length ? { marks: marks.map(m => ({ ...m })) } : {}),
+      at: Date.now(),
+    }
+  }
+}
+function toggleAgent() {
+  if (agentOpen.value) agentOpen.value = false
+  else openAgent()
+}
+function getBoardSize() {
+  const rect = board.value?.getBoundingClientRect()
+  return rect ? { width: rect.width, height: rect.height } : { width: 1280, height: 800 }
+}
 // 画布区域太窄时，多选对齐栏放不进左上角画布名和右边之间，改放到画布名下面一行
 const narrow = ref(false)
 let boardObserver = null
-const preview = ref(''), previewOpen = ref(false)
+const gallery = reactive({ open: false, items: [], index: 0, nodeId: '', markMode: false, marks: [], dragBox: null })
+const markStageRef = ref(null)
+let markDragStart = null
+const currentGalleryItem = computed(() => gallery.items[gallery.index] || null)
+function openPreviewUrl(url) {
+  gallery.items = [{ url, index: -1, label: '' }]
+  gallery.index = 0
+  gallery.nodeId = ''
+  gallery.markMode = false
+  gallery.marks = []
+  gallery.dragBox = null
+  gallery.open = true
+}
+function openPreviewGallery(items, index = 0, nodeId = '', { markMode = false } = {}) {
+  if (!items?.length) return
+  gallery.items = items
+  gallery.index = Math.min(Math.max(0, index), items.length - 1)
+  gallery.nodeId = nodeId || ''
+  gallery.markMode = Boolean(markMode)
+  gallery.marks = []
+  gallery.dragBox = null
+  gallery.open = true
+}
+function stepGallery(delta) {
+  if (gallery.items.length <= 1) return
+  gallery.index = (gallery.index + delta + gallery.items.length) % gallery.items.length
+  gallery.marks = []
+  gallery.dragBox = null
+}
+function clampUnit(n) { return Math.round(Math.max(0, Math.min(1, n)) * 1000) / 1000 }
+function stagePointOf(event) {
+  const rect = markStageRef.value?.getBoundingClientRect()
+  if (!rect || !rect.width || !rect.height) return null
+  return {
+    x: clampUnit((event.clientX - rect.left) / rect.width),
+    y: clampUnit((event.clientY - rect.top) / rect.height),
+    px: event.clientX,
+    py: event.clientY,
+  }
+}
+function onMarkPointerDown(event) {
+  if (!gallery.markMode || event.button !== 0) return
+  if (gallery.marks.length >= 6) {
+    ElMessage.info('单张图片最多标记 6 处位置')
+    return
+  }
+  const pt = stagePointOf(event)
+  if (!pt) return
+  event.preventDefault()
+  markDragStart = pt
+  gallery.dragBox = null
+  const onMove = e => {
+    if (!markDragStart) return
+    const cur = stagePointOf(e)
+    if (!cur) return
+    const dist = Math.hypot(cur.px - markDragStart.px, cur.py - markDragStart.py)
+    if (dist >= 12) {
+      const x = Math.min(markDragStart.x, cur.x)
+      const y = Math.min(markDragStart.y, cur.y)
+      const w = clampUnit(Math.abs(cur.x - markDragStart.x))
+      const h = clampUnit(Math.abs(cur.y - markDragStart.y))
+      gallery.dragBox = { x, y, w, h }
+    } else {
+      gallery.dragBox = null
+    }
+  }
+  const onUp = e => {
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', onUp)
+    window.removeEventListener('pointercancel', onUp)
+    if (!markDragStart) return
+    const cur = stagePointOf(e) || markDragStart
+    const dist = Math.hypot(cur.px - markDragStart.px, cur.py - markDragStart.py)
+    const nextIdx = gallery.marks.length + 1
+    if (dist >= 12 && gallery.dragBox && gallery.dragBox.w > 0.015 && gallery.dragBox.h > 0.015) {
+      gallery.marks = [...gallery.marks, { index: nextIdx, ...gallery.dragBox }]
+    } else {
+      gallery.marks = [...gallery.marks, { index: nextIdx, x: markDragStart.x, y: markDragStart.y }]
+    }
+    markDragStart = null
+    gallery.dragBox = null
+  }
+  window.addEventListener('pointermove', onMove)
+  window.addEventListener('pointerup', onUp)
+  window.addEventListener('pointercancel', onUp)
+}
+function removeMarkAt(idx) {
+  gallery.marks = gallery.marks
+    .filter((_, i) => i !== idx)
+    .map((m, i) => ({ ...m, index: i + 1 }))
+}
+function sendMarksToAgent() {
+  if (!gallery.nodeId || !gallery.marks.length) return
+  // 若当前对比图不是该卡当前 active 图，先切换为当前图再交给 Agent
+  if (currentGalleryItem.value && currentGalleryItem.value.index >= 0) {
+    patchNode(gallery.nodeId, { active: currentGalleryItem.value.index })
+  }
+  const marksCopy = gallery.marks.map(m => ({ ...m }))
+  const targetId = gallery.nodeId
+  gallery.open = false
+  gallery.markMode = false
+  gallery.marks = []
+  openAgent(targetId, marksCopy)
+}
+const imageEdit = reactive({ open: false, nodeId: '', result: null, ratio: '1:1' })
+function openImageEdit(nodeId) {
+  const target = nodes.value.find(n => n.id === nodeId && n.type === 'image')
+  const res = target ? currentResult(target.data || {}) : null
+  if (!target || !res) {
+    ElMessage.info('该卡片还没有可编辑的图片')
+    return
+  }
+  imageEdit.nodeId = target.id
+  imageEdit.result = res
+  imageEdit.ratio = target.data?.ratio || '1:1'
+  imageEdit.open = true
+}
+function onImageEditApplied({ nodeId, item, nextRatio } = {}) {
+  const target = nodes.value.find(n => n.id === nodeId && n.type === 'image')
+  if (!target || !item) return
+  const prev = Array.isArray(target.data?.results) ? target.data.results : []
+  const batch = `e-${Date.now().toString(36)}`
+  patchNode(nodeId, {
+    results: [{ ...item, batch }, ...prev].slice(0, 30),
+    active: 0,
+    view: 'single',
+    ...(nextRatio ? { ratio: nextRatio } : {}),
+  })
+  commit()
+}
+
 const aiPicker = reactive({ open: false, items: [], busy: false }), notePicker = reactive({ open: false, items: [], busy: false, query: '' })
 let pendingAt = null // 弹窗选择后，新卡片放在哪（右键菜单里选“笔记…”时用）
 
@@ -65,13 +227,19 @@ const toggleSnap = () => {
 }
 
 const edgeHandles = { sourceHandle: 'out', targetHandle: 'in', reconnectable: true }
-const toFlowNode = n => ({ ...n })
+const toFlowNode = n => ({ ...n, zIndex: n.type === 'group' ? -10 : 1 })
 const toFlowEdge = e => ({ ...e, ...edgeHandles, markerEnd: MarkerType.ArrowClosed })
 const snapshot = () => ({ title: title.value, ...serialize({ nodes: nodes.value, edges: edges.value, viewport: viewport.value }) })
 const contentKey = s => JSON.stringify([s.nodes, s.edges])
 
 // ---- 生成 ----
 const patchNode = (id, data) => { updateNodeData(id, data); touch() }
+const setNodeWidth = (id, width) => {
+  const target = nodes.value.find(n => n.id === id)
+  if (!target || target.width === width) return
+  target.width = width
+  nextTick(() => updateNodeInternals([id]))
+}
 const makeRunner = () => createRunner({
   getNodes: () => nodes.value, getEdges: () => edges.value,
   patch: patchNode,
@@ -81,15 +249,30 @@ const runner = shallowRef(makeRunner())
 provide('canvas', {
   get runs() { return runner.value.runs }, get videos() { return runner.value.videos },
   run: id => runner.value.run(id), stop: id => runner.value.stop(id),
-  patch: patchNode, touch: () => touch(),
+  patch: patchNode, setNodeWidth, touch: () => touch(),
   configured: kind => (modelConfigRevision.value, runner.value.configured(kind)), // 读 revision，设置里保存后卡片上的按钮跟着变
-  preview: url => { preview.value = url; previewOpen.value = true }, spawn: (id, type) => spawn(id, type),
+  preview: url => openPreviewUrl(url),
+  previewGallery: (items, index, nodeId, opts) => openPreviewGallery(items, index, nodeId, opts),
+  spawn: (id, type) => spawn(id, type),
+  extractImage: (id, index) => extractImage(id, index),
+  explodeImages: (id, indices) => explodeImages(id, indices),
+  spawnImageFromImage: (id, index) => spawnImageFromImage(id, index),
+  spawnVideoFromImage: (id, index) => spawnVideoFromImage(id, index),
+  extractVideo: (id, index) => extractVideo(id, index),
+  explodeVideos: (id, indices) => explodeVideos(id, indices),
+  setEditSelf: (id, on) => patchNode(id, { editSelf: Boolean(on) }),
   references: id => referenceOptions(id),
   upstreamTexts: id => upstreamTexts(id),
   linkReference: (source, target, first) => linkReference(source, target, first),
   unlinkReference: (source, target) => unlinkReference(source, target),
   uploadReference: (target, files) => uploadReference(target, files),
   attachLibraryAsset: (target, asset) => attachLibraryAsset(target, asset),
+  askAgent: id => openAgent(id),
+  openImageEdit: id => openImageEdit(id),
+  removeNode: id => {
+    setNodes(nodes.value.filter(n => n.id !== id))
+    commit()
+  },
 })
 
 // ---- 提示词里的 @图N ----
@@ -98,13 +281,21 @@ function linkedImages(id) {
   const byId = new Map(nodes.value.map(n => [n.id, n]))
   return edges.value.filter(e => e.target === id).map(e => byId.get(e.source)).filter(n => n?.type === 'image' && currentResult(n.data))
 }
-/** @ 弹窗与顶部参考托盘：只包含已连线到当前卡片且有图片的上游图片卡（按连线顺序） */
+/** @ 弹窗与顶部参考托盘：包含开启「基于当前图编辑」时的自身底图 + 已连线到当前卡片且有图片的上游图片卡（与发送顺序完全一致） */
 function referenceOptions(id) {
-  return linkedImages(id).map((n, i) => {
+  const selfNode = nodes.value.find(n => n.id === id)
+  const selfRes = selfNode?.type === 'image' && selfNode.data?.editSelf ? currentResult(selfNode.data) : null
+  const list = []
+  if (selfRes) {
+    list.push({ id: '__self__', url: imageUrl(selfRes), linked: true, isSelf: true, index: 1, name: '当前图（底图）', libraryId: selfRes?.source === 'library' ? selfRes.ref : '' })
+  }
+  const offset = list.length
+  for (const [i, n] of linkedImages(id).entries()) {
     const res = currentResult(n.data)
-    const name = (n.data.label || '').trim() || res?.name || `图${i + 1}`
-    return { id: n.id, url: imageUrl(res), linked: true, index: i + 1, name, libraryId: res?.source === 'library' ? res.ref : '' }
-  })
+    const name = (n.data.label || '').trim() || res?.name || `图${offset + i + 1}`
+    list.push({ id: n.id, url: imageUrl(res), linked: true, isSelf: false, index: offset + i + 1, name, libraryId: res?.source === 'library' ? res.ref : '' })
+  }
+  return list
 }
 /** 顶部参考托盘：已连线进来的上游文本卡 / 笔记卡 */
 function upstreamTexts(id) {
@@ -120,8 +311,12 @@ function upstreamTexts(id) {
       excerpt: (n.type === 'text' ? n.data.text : n.data.title || '').trim().slice(0, 80),
     }))
 }
-/** 断开某张上游参考卡与当前卡片的连线 */
+/** 断开某张上游参考卡与当前卡片的连线（或取消「基于当前图编辑」） */
 function unlinkReference(source, target) {
+  if (source === '__self__') {
+    patchNode(target, { editSelf: false })
+    return
+  }
   setEdges(edges.value.filter(e => !(e.source === source && e.target === target)))
   touch()
 }
@@ -290,6 +485,209 @@ async function open(id) {
   finally { loading.value = false }
 }
 
+/** 平滑聚焦到指定节点并短暂脉冲高亮（不污染节点持久化数据与撤销栈） */
+function focusNode(realId) {
+  if (!realId || !nodes.value.some(n => n.id === realId)) {
+    ElMessage.info('该卡片已不在当前画布上')
+    return
+  }
+  fitView({ nodes: [realId], duration: 300, maxZoom: 1.1, padding: 0.35 })
+  nextTick(() => {
+    const safeSelector = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(realId) : realId.replace(/"/g, '\\"')
+    const el = board.value?.querySelector(`.vue-flow__node[data-id="${safeSelector}"]`)
+    if (!el) return
+    el.classList.remove('is-agent-pulse')
+    void el.offsetWidth
+    el.classList.add('is-agent-pulse')
+    clearTimeout(pulseTimers.get(realId))
+    pulseTimers.set(realId, setTimeout(() => {
+      el.classList.remove('is-agent-pulse')
+      pulseTimers.delete(realId)
+    }, 1400))
+  })
+}
+
+/**
+ * 批量落卡 + 单步原子撤销事务：
+ * 1) layoutAgentActions 一次性计算无碰撞拓扑坐标
+ * 2) setNodes 一次写入 + nextTick + setEdges 一次写入 + nextTick（仅 2 次渲染提交）
+ * 3) commit() 记入 1 步撤销栈并保存 plan-state
+ * 4) 按需调用 runner.runMany 按 DAG 分层并发执行
+ */
+async function applyAgentPlan({ plan, run = false, duplicate = false, batchGuarded = false, messageId = '', onApplied } = {}) {
+  const actions = Array.isArray(plan?.actions) ? plan.actions : []
+  if (!actions.length) {
+    onApplied?.(null)
+    return
+  }
+  if (nodes.value.length + actions.filter(a => a.op === 'add_node').length > 2000) {
+    ElMessage.error('超出单张画布 2000 张卡片上限')
+    onApplied?.(null)
+    return
+  }
+
+  const viewportCenter = centerPoint()
+  const placements = layoutAgentActions(
+    actions,
+    nodes.value,
+    edges.value,
+    viewportCenter,
+    selectedNodes.value,
+    snapToGrid.value,
+  )
+
+  const tempToReal = {}
+  const newNodes = []
+  const updatedPatchMap = new Map()
+  const runIds = new Set()
+
+  for (const act of actions) {
+    if (act.op === 'add_node') {
+      const spec = NODE_TYPES[act.type]
+      if (!spec) continue
+      const realId = newId()
+      tempToReal[act.tempId] = realId
+      const pos = placements.get(act.tempId) || { x: viewportCenter.x, y: viewportCenter.y }
+      const rawData = act.data && typeof act.data === 'object' ? act.data : {}
+      const card = {
+        id: realId,
+        type: act.type,
+        position: { x: pos.x, y: pos.y },
+        width: spec.width,
+        selected: true,
+        data: {
+          ...spec.data(),
+          ...JSON.parse(JSON.stringify(rawData)),
+          ...(act.label ? { label: act.label } : {}),
+        },
+      }
+      if (spec.height && !AUTO_HEIGHT.has(act.type)) card.height = spec.height
+      newNodes.push(card)
+      if (act.autoRun && isGenerator(card)) runIds.add(realId)
+    } else if (act.op === 'update_node' && !duplicate) {
+      if (!nodes.value.some(n => n.id === act.nodeId)) continue
+      tempToReal[act.nodeId] = act.nodeId
+      const prev = updatedPatchMap.get(act.nodeId) || {}
+      updatedPatchMap.set(act.nodeId, { ...prev, ...(act.data || {}) })
+      if (act.autoRun) runIds.add(act.nodeId)
+    } else if (act.op === 'run_node' && !duplicate) {
+      if (!nodes.value.some(n => n.id === act.nodeId)) continue
+      tempToReal[act.nodeId] = act.nodeId
+      runIds.add(act.nodeId)
+    }
+  }
+
+  const mergedExisting = nodes.value.map(n => {
+    const patch = updatedPatchMap.get(n.id)
+    if (!patch) return n.selected ? { ...n, selected: false } : n
+    return { ...n, selected: true, data: { ...n.data, ...patch } }
+  })
+
+  // P1-7：当 Agent 一次铺入 ≥2 张卡片时，自动在底层套一个区域分组框（与所有卡片合在同 1 步撤销栈里）
+  let autoGroupNode = null
+  if (newNodes.length >= 2) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+    for (const n of newNodes) {
+      const w = Number(n.width) || 320
+      const h = Number(n.height) || (n.type === 'text' || n.type === 'note' ? 200 : 380)
+      minX = Math.min(minX, n.position.x)
+      minY = Math.min(minY, n.position.y)
+      maxX = Math.max(maxX, n.position.x + w)
+      maxY = Math.max(maxY, n.position.y + h)
+    }
+    if (Number.isFinite(minX)) {
+      const padX = 36
+      const padTop = 64
+      const padBottom = 36
+      autoGroupNode = toFlowNode({
+        id: newId(),
+        type: 'group',
+        position: { x: Math.round(minX - padX), y: Math.round(minY - padTop) },
+        width: Math.round((maxX - minX) + padX * 2),
+        height: Math.round((maxY - minY) + padTop + padBottom),
+        selected: false,
+        data: { title: (plan?.title || 'Agent 创作方案').slice(0, 60), color: 'blue' },
+      })
+    }
+  }
+
+  setNodes([...(autoGroupNode ? [autoGroupNode] : []), ...mergedExisting, ...newNodes.map(toFlowNode)])
+  await nextTick()
+
+  const existingIds = new Set([...mergedExisting.map(n => n.id), ...newNodes.map(n => n.id)])
+  const existingEdgePairs = new Set(edges.value.map(e => `${e.source}->${e.target}`))
+  const newEdges = []
+  for (const act of actions) {
+    if (act.op !== 'connect') continue
+    const source = tempToReal[act.source] || (duplicate ? '' : act.source)
+    const target = tempToReal[act.target] || (duplicate ? '' : act.target)
+    if (!source || !target || source === target) continue
+    if (!existingIds.has(source) || !existingIds.has(target)) continue
+    const pairKey = `${source}->${target}`
+    if (existingEdgePairs.has(pairKey)) continue
+    existingEdgePairs.add(pairKey)
+    newEdges.push(toFlowEdge({
+      id: newId(),
+      source,
+      target,
+      ...(act.label ? { label: act.label } : {}),
+    }))
+  }
+
+  if (newEdges.length) {
+    setEdges([...edges.value, ...newEdges])
+    await nextTick()
+  }
+
+  // 立即记入 1 步撤销栈并持久化画布
+  commit()
+
+  if (messageId && !duplicate && currentId.value) {
+    saveAgentPlanState(currentId.value, messageId, {
+      applied: true,
+      mode: run ? 'run' : 'place',
+      nodeMap: tempToReal,
+    }).catch(() => {})
+  }
+
+  onApplied?.({ nodeMap: tempToReal, addedCount: newNodes.length })
+
+  const focusIds = [...newNodes.map(n => n.id), ...updatedPatchMap.keys()]
+  if (focusIds.length) {
+    fitView({ nodes: focusIds, padding: 0.28, duration: 320, maxZoom: 1.05 })
+  }
+
+  if (run && runIds.size > 0) {
+    ElMessage.success(`已铺上画布并开始按拓扑顺序生成 ${runIds.size} 张卡片`)
+    runner.value.runMany([...runIds]).then(({ ok, failed }) => {
+      if (failed) ElMessage.warning(`Agent 方案执行完成 ${ok} 个，${failed} 个失败或被跳过`)
+      else if (ok > 0) ElMessage.success(`Agent 方案中的 ${ok} 个生成卡已全部完成`)
+    })
+  } else if (batchGuarded && runIds.size > 0) {
+    ElMessage.info(`已铺上 ${newNodes.length} 张卡片；本次待生成超过 3 张，请核对提示词后在方案卡点击「开始生成」`)
+  } else if (newNodes.length || updatedPatchMap.size) {
+    ElMessage.success(newNodes.length ? `已铺上 ${newNodes.length} 张卡片（⌘Z 可一键撤销）` : '已更新卡片内容')
+  }
+}
+
+/** 运行此前「仅铺上画布」或触发批量防误扣费护栏后已落卡的生成节点 */
+function runPlacedNodes({ nodeIds = [], messageId = '', nodeMap = {}, onStarted } = {}) {
+  const validIds = nodeIds.filter(id => nodes.value.some(n => n.id === id && isGenerator(n)))
+  if (!validIds.length) {
+    ElMessage.info('没有可运行的已落卡生成节点')
+    return
+  }
+  onStarted?.()
+  if (messageId && currentId.value) {
+    saveAgentPlanState(currentId.value, messageId, { applied: true, mode: 'run', nodeMap }).catch(() => {})
+  }
+  ElMessage.success(`开始按拓扑顺序生成 ${validIds.length} 张卡片`)
+  runner.value.runMany(validIds).then(({ ok, failed }) => {
+    if (failed) ElMessage.warning(`Agent 方案执行完成 ${ok} 个，${failed} 个失败或被跳过`)
+    else if (ok > 0) ElMessage.success(`Agent 方案中的 ${ok} 个生成卡已全部完成`)
+  })
+}
+
 // ---- 添加卡片 ----
 const centerPoint = () => {
   const rect = board.value.getBoundingClientRect()
@@ -324,6 +722,200 @@ async function spawn(sourceId, type) {
   await nextTick() // 连线要等新卡片进了画布才连得上
   addEdges([{ id: newId(), source: sourceId, target: card.id, ...edgeHandles, markerEnd: MarkerType.ArrowClosed }])
 }
+
+/** 找到右侧不与其他卡片左上角重叠的落点 */
+function findFreeSpot(baseX, baseY, stepY = 280) {
+  let x = Math.round(baseX), y = Math.round(baseY)
+  if (snapToGrid.value) { x = Math.round(x / 20) * 20; y = Math.round(y / 20) * 20 }
+  for (let tries = 0; tries < 16; tries++) {
+    const taken = nodes.value.some(n => Math.abs(n.position.x - x) < 40 && Math.abs(n.position.y - y) < 40)
+    if (!taken) return { x, y }
+    y += stepY
+  }
+  return { x, y }
+}
+
+/** 把多图卡里的单张图片拆出为画布上的独立图片卡（默认开启「基于当前图编辑」，可直接写改图指令） */
+function extractImage(sourceId, resultIndex, { silent = false, editSelf = true } = {}) {
+  const source = nodes.value.find(n => n.id === sourceId)
+  const item = source?.data?.results?.[resultIndex]
+  if (!source || !item) return null
+  const spec = NODE_TYPES.image
+  const sourceW = source.dimensions?.width || source.width || 480
+  const spot = findFreeSpot(source.position.x + sourceW + 72, source.position.y, 260)
+  const card = {
+    id: newId(),
+    type: 'image',
+    position: spot,
+    width: spec.width,
+    selected: true,
+    data: {
+      ...spec.data(),
+      prompt: '',
+      ratio: source.data.ratio || '1:1',
+      tier: source.data.tier || '1k',
+      modelId: source.data.modelId || '',
+      results: [{ source: item.source, ref: item.ref, ...(item.name ? { name: item.name } : {}) }],
+      active: 0,
+      view: 'single',
+      editSelf,
+    },
+  }
+  for (const n of nodes.value) n.selected = false
+  setNodes([...nodes.value, card])
+  touch()
+  if (!silent) ElMessage.success('已拆出为独立图片卡（默认以该图为底图，可直接写改图提示词）')
+  return card
+}
+
+/** 一键把当前批次多张图片平铺拆出为画布上的独立图片卡 */
+function explodeImages(sourceId, indices) {
+  const source = nodes.value.find(n => n.id === sourceId)
+  if (!source || !indices?.length) return
+  const spec = NODE_TYPES.image
+  const sourceW = source.dimensions?.width || source.width || 480
+  const startX = Math.round(source.position.x + sourceW + 72)
+  const startY = Math.round(source.position.y)
+  const cols = indices.length <= 2 ? indices.length : 2
+  const gapX = spec.width + 36, gapY = 340
+  const added = []
+  indices.forEach((idx, i) => {
+    const item = source.data?.results?.[idx]
+    if (!item) return
+    const col = i % cols, row = Math.floor(i / cols)
+    let x = startX + col * gapX, y = startY + row * gapY
+    if (snapToGrid.value) { x = Math.round(x / 20) * 20; y = Math.round(y / 20) * 20 }
+    added.push({
+      id: newId(),
+      type: 'image',
+      position: { x, y },
+      width: spec.width,
+      selected: true,
+      data: {
+        ...spec.data(),
+        prompt: '',
+        ratio: source.data.ratio || '1:1',
+        tier: source.data.tier || '1k',
+        modelId: source.data.modelId || '',
+        results: [{ source: item.source, ref: item.ref, ...(item.name ? { name: item.name } : {}) }],
+        active: 0,
+        view: 'single',
+        editSelf: true,
+      },
+    })
+  })
+  if (!added.length) return
+  for (const n of nodes.value) n.selected = false
+  setNodes([...nodes.value, ...added])
+  touch()
+  ElMessage.success(`已拆出 ${added.length} 张独立图片卡`)
+}
+
+/** 从多图卡的指定一张直接拆出并连线生成下游改图（图生图）卡片 */
+async function spawnImageFromImage(sourceId, resultIndex) {
+  const source = nodes.value.find(n => n.id === sourceId)
+  if (!source) return
+  if ((source.data?.results?.length || 0) <= 1) {
+    await spawn(sourceId, 'image')
+    return
+  }
+  const extracted = extractImage(sourceId, resultIndex, { silent: true, editSelf: false })
+  if (!extracted) return
+  await nextTick()
+  await spawn(extracted.id, 'image')
+}
+
+/** 从多图卡的指定一张直接拆出并连线生成下游视频卡 */
+async function spawnVideoFromImage(sourceId, resultIndex) {
+  const source = nodes.value.find(n => n.id === sourceId)
+  if (!source) return
+  if ((source.data?.results?.length || 0) <= 1) {
+    await spawn(sourceId, 'video')
+    return
+  }
+  const extracted = extractImage(sourceId, resultIndex, { silent: true, editSelf: false })
+  if (!extracted) return
+  await nextTick()
+  await spawn(extracted.id, 'video')
+}
+
+/** 把多视频卡里的单条视频拆出为独立视频卡 */
+function extractVideo(sourceId, resultIndex) {
+  const source = nodes.value.find(n => n.id === sourceId)
+  const list = videoResultsOf(source?.data)
+  const vid = list[resultIndex]
+  if (!source || !vid) return null
+  const spec = NODE_TYPES.video
+  const sourceW = source.dimensions?.width || source.width || 480
+  const spot = findFreeSpot(source.position.x + sourceW + 72, source.position.y, 240)
+  const card = {
+    id: newId(),
+    type: 'video',
+    position: spot,
+    width: spec.width,
+    selected: true,
+    data: {
+      ...spec.data(),
+      prompt: source.data.prompt || '',
+      size: source.data.size || '1280x720',
+      seconds: source.data.seconds || '8',
+      modelId: source.data.modelId || '',
+      videoId: vid,
+      results: [vid],
+      active: 0,
+      view: 'single',
+    },
+  }
+  for (const n of nodes.value) n.selected = false
+  setNodes([...nodes.value, card])
+  touch()
+  ElMessage.success('已拆出为独立视频卡')
+  return card
+}
+
+/** 一键把当前批次多条视频平铺拆出为独立视频卡 */
+function explodeVideos(sourceId, indices) {
+  const source = nodes.value.find(n => n.id === sourceId)
+  if (!source || !indices?.length) return
+  const list = videoResultsOf(source.data)
+  const spec = NODE_TYPES.video
+  const sourceW = source.dimensions?.width || source.width || 480
+  const startX = Math.round(source.position.x + sourceW + 72)
+  const startY = Math.round(source.position.y)
+  const cols = indices.length <= 2 ? indices.length : 2
+  const gapX = spec.width + 36, gapY = 260
+  const added = []
+  indices.forEach((idx, i) => {
+    const vid = list[idx]
+    if (!vid) return
+    const col = i % cols, row = Math.floor(i / cols)
+    let x = startX + col * gapX, y = startY + row * gapY
+    if (snapToGrid.value) { x = Math.round(x / 20) * 20; y = Math.round(y / 20) * 20 }
+    added.push({
+      id: newId(),
+      type: 'video',
+      position: { x, y },
+      width: spec.width,
+      selected: true,
+      data: {
+        ...spec.data(),
+        prompt: source.data.prompt || '',
+        size: source.data.size || '1280x720',
+        seconds: source.data.seconds || '8',
+        modelId: source.data.modelId || '',
+        videoId: vid,
+        results: [vid],
+        active: 0,
+        view: 'single',
+      },
+    })
+  })
+  if (!added.length) return
+  for (const n of nodes.value) n.selected = false
+  setNodes([...nodes.value, ...added])
+  touch()
+  ElMessage.success(`已拆出 ${added.length} 张独立视频卡`)
+}
 async function addUploads(files, at) {
   let index = 0
   for (const file of files) {
@@ -331,7 +923,7 @@ async function addUploads(files, at) {
     if (file.size > 10 * 1024 * 1024) { ElMessage.error(`「${file.name}」超过 10MB`); continue }
     try {
       const { name } = await uploadAsset(await readFileAsDataUrl(file))
-      addCard('image', { results: [{ source: 'asset', ref: name, ...(file.name ? { name: file.name } : {}) }] }, at && { x: at.x + index * 40, y: at.y + index * 40 })
+      addCard('image', { results: [{ source: 'asset', ref: name, ...(file.name ? { name: file.name } : {}) }], editSelf: true }, at && { x: at.x + index * 40, y: at.y + index * 40 })
       index++
     } catch (error) { ElMessage.error(`「${file.name}」上传失败：${error.message}`) }
   }
@@ -443,17 +1035,91 @@ function alignSelected(direction) {
     const minY = Math.min(...selected.map(n => n.position.y))
     for (const n of selected) n.position.y = minY
   } else if (direction === 'distribute') {
-    // 水平自动流式排版：按 X 顺序排列，间距 80px
+    // 水平自动流式排版：按 X 顺序排列，间距 60px
     const sorted = [...selected].sort((a, b) => a.position.x - b.position.x)
     let currentX = sorted[0].position.x
+    const baseY = sorted[0].position.y
     for (const n of sorted) {
       n.position.x = currentX
+      n.position.y = baseY
       const w = n.dimensions?.width || n.width || 320
-      currentX += w + 80
+      currentX += w + 60
     }
+  } else if (direction === 'distribute-y') {
+    // 纵向自动流式排版：按 Y 顺序排列，间距 48px
+    const sorted = [...selected].sort((a, b) => a.position.y - b.position.y)
+    const baseX = sorted[0].position.x
+    let currentY = sorted[0].position.y
+    for (const n of sorted) {
+      n.position.x = baseX
+      n.position.y = currentY
+      const h = n.dimensions?.height || n.height || 240
+      currentY += h + 48
+    }
+  } else if (direction === 'grid') {
+    // 智能网格整理：按阅读顺序排成整齐多列（2~4 列）
+    const sorted = [...selected].sort((a, b) => Math.abs(a.position.y - b.position.y) > 80 ? a.position.y - b.position.y : a.position.x - b.position.x)
+    const cols = sorted.length <= 2 ? sorted.length : sorted.length <= 4 ? 2 : sorted.length <= 9 ? 3 : 4
+    const originX = Math.min(...sorted.map(n => n.position.x))
+    const originY = Math.min(...sorted.map(n => n.position.y))
+    const cellW = Math.max(...sorted.map(n => n.dimensions?.width || n.width || 320)) + 48
+    const rowHeights = []
+    sorted.forEach((n, idx) => {
+      const r = Math.floor(idx / cols)
+      const h = n.dimensions?.height || n.height || 240
+      rowHeights[r] = Math.max(rowHeights[r] || 0, h)
+    })
+    const rowTops = [originY]
+    for (let r = 1; r < rowHeights.length; r++) rowTops[r] = rowTops[r - 1] + rowHeights[r - 1] + 56
+    sorted.forEach((n, idx) => {
+      const c = idx % cols, r = Math.floor(idx / cols)
+      n.position.x = Math.round(originX + c * cellW)
+      n.position.y = Math.round(rowTops[r])
+    })
   }
   touch()
-  ElMessage.success('已完成排版对齐')
+  ElMessage.success('已完成排版整理')
+}
+
+/** 一键全画布拓扑自动整理：上游在左、下游在右，按层级无重叠整齐铺开 */
+async function autoLayoutCanvas() {
+  if (nodes.value.length < 2) return ElMessage.info('画布上至少需要 2 张卡片')
+  const byId = new Map(nodes.value.map(n => [n.id, n]))
+  const incoming = new Map(nodes.value.map(n => [n.id, []]))
+  for (const e of edges.value) {
+    if (byId.has(e.source) && byId.has(e.target)) incoming.get(e.target).push(e.source)
+  }
+  const depth = new Map()
+  const measure = (id, seen = new Set()) => {
+    if (depth.has(id)) return depth.get(id)
+    if (seen.has(id)) return 0
+    seen.add(id)
+    const parents = incoming.get(id) || []
+    const d = parents.length ? Math.max(...parents.map(p => measure(p, seen))) + 1 : 0
+    depth.set(id, d)
+    return d
+  }
+  for (const n of nodes.value) measure(n.id)
+  const layers = []
+  for (const n of nodes.value) (layers[depth.get(n.id)] ||= []).push(n)
+  let x = 80
+  for (const layer of layers.filter(Boolean)) {
+    layer.sort((a, b) => a.position.y - b.position.y)
+    let y = 80, maxW = 320
+    for (const n of layer) {
+      const w = n.dimensions?.width || n.width || 320
+      const h = n.dimensions?.height || n.height || 240
+      n.position.x = Math.round(x)
+      n.position.y = Math.round(y)
+      maxW = Math.max(maxW, w)
+      y += h + 64
+    }
+    x += maxW + 110
+  }
+  touch()
+  await nextTick()
+  fitView({ padding: 0.2, duration: 300 })
+  ElMessage.success('已按连线层级自动整理画布')
 }
 
 // ---- 导出为 JSON 文件 / 导入 ----
@@ -562,7 +1228,9 @@ function showMenu(event, kind) {
           'sep',
           { key: 'align:left', label: '左对齐', icon: IconLayoutAlignLeft },
           { key: 'align:top', label: '顶部对齐', icon: IconLayoutAlignTop },
-          { key: 'align:distribute', label: '水平横向等间距排列', icon: IconArrowRight }
+          { key: 'align:distribute', label: '横向等间距排列', icon: IconArrowRight },
+          { key: 'align:distribute-y', label: '纵向等间距排列', icon: IconArrowDown },
+          { key: 'align:grid', label: '智能网格整理', icon: IconLayoutGrid }
         ] : []),
         ...(selectedGenerators.value ? ['sep', { key: 'run', label: '运行生成卡', icon: IconPlayerPlay, hint: '⌘↵' }] : []),
         'sep',
@@ -573,9 +1241,10 @@ function showMenu(event, kind) {
         'sep',
         { key: 'sample', label: '插入示例流程', icon: IconSparkles },
         { key: 'paste', label: '粘贴', icon: IconClipboard, hint: '⌘V', disabled: !clip },
+        { key: 'auto-layout', label: '自动整理画布', icon: IconSitemap, disabled: nodes.value.length < 2 },
         { key: 'export', label: '导出画布 (JSON)', icon: IconShare },
         { key: 'import', label: '导入画布 (JSON)…', icon: IconFileImport },
-        { key: 'fit', label: '适应视图', icon: IconMaximize }
+        { key: 'fit', label: '适应视图', icon: IconMaximize, hint: '⇧1' }
       ]
   menuOpenedAt = Date.now()
   menu.value = { x: event.clientX - rect.left, y: event.clientY - rect.top, at, items }
@@ -612,12 +1281,15 @@ function pickMenu(key) {
   else if (key === 'delete') removeSelected()
   else if (key === 'paste') paste(at)
   else if (key === 'sample') addSample()
+  else if (key === 'auto-layout') autoLayoutCanvas()
   else if (key === 'fit') fitView({ padding: 0.2, duration: 300 })
   else if (key === 'export') exportCanvasJson()
   else if (key === 'import') jsonInput.value.click()
   else if (key === 'align:left') alignSelected('horizontal')
   else if (key === 'align:top') alignSelected('vertical')
   else if (key === 'align:distribute') alignSelected('distribute')
+  else if (key === 'align:distribute-y') alignSelected('distribute-y')
+  else if (key === 'align:grid') alignSelected('grid')
 }
 
 // ---- 键盘与粘贴 ----
@@ -632,6 +1304,16 @@ function onPaste(event) {
   if (text.trim()) { event.preventDefault(); addCard('text', { text: text.trim().slice(0, 20000) }) }
 }
 function onKeydown(event) {
+  if (gallery.open) {
+    if (event.key === 'ArrowLeft') { event.preventDefault(); stepGallery(-1); return }
+    if (event.key === 'ArrowRight') { event.preventDefault(); stepGallery(1); return }
+    return
+  }
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'j') {
+    event.preventDefault()
+    toggleAgent()
+    return
+  }
   if (typing(event.target)) return
   if (event.code === 'Space' && !event.repeat) {
     isSpacePressed.value = true
@@ -639,15 +1321,19 @@ function onKeydown(event) {
   const mod = event.metaKey || event.ctrlKey, key = event.key.toLowerCase()
   if (!mod) {
     if (key === '?' || (event.shiftKey && key === '/')) showShortcuts.value = !showShortcuts.value
+    else if (event.shiftKey && (event.code === 'Digit1' || key === '!')) { event.preventDefault(); fitView({ padding: 0.2, duration: 260 }) }
     else if (!event.altKey && !event.shiftKey && !event.repeat && !menu.value && !showShortcuts.value && !aiPicker.open && !notePicker.open) {
+      if (key === 'f' && selectedNodes.value.length) { event.preventDefault(); fitView({ nodes: selectedNodes.value.map(n => n.id), padding: 0.35, duration: 260 }); return }
       const type = ADD_KEYS[key]
       if (type === 'note') { event.preventDefault(); openNotePicker() } else if (type) { event.preventDefault(); addCard(type) }
     }
     return
   }
-  if (key === 'z') { event.preventDefault(); travel(event.shiftKey ? 1 : -1) }
+  if (key === '0') { event.preventDefault(); zoomTo(1, { duration: 180 }) }
+  else if (key === 'z') { event.preventDefault(); travel(event.shiftKey ? 1 : -1) }
   else if (key === 'c') { if (selectedNodes.value.length && !window.getSelection()?.toString()) { event.preventDefault(); copyCards() } }
   else if (key === 'd') { event.preventDefault(); duplicate() }
+  else if (key === 'g') { event.preventDefault(); groupSelected() }
   else if (key === 'a') { event.preventDefault(); for (const n of nodes.value) n.selected = true }
   else if (key === 'enter') { event.preventDefault(); runSelected() }
 }
@@ -655,6 +1341,35 @@ function onKeyup(event) {
   if (event.code === 'Space') {
     isSpacePressed.value = false
   }
+}
+
+function groupSelected() {
+  const targets = selectedNodes.value.filter(n => n.type !== 'group')
+  if (targets.length < 2) {
+    ElMessage.info('请先框选至少 2 张卡片再打组（⌘G）')
+    return
+  }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+  for (const n of targets) {
+    const w = Number(n.width) || n.dimensions?.width || 320
+    const h = Number(n.height) || n.dimensions?.height || (n.type === 'text' || n.type === 'note' ? 200 : 380)
+    minX = Math.min(minX, n.position.x)
+    minY = Math.min(minY, n.position.y)
+    maxX = Math.max(maxX, n.position.x + w)
+    maxY = Math.max(maxY, n.position.y + h)
+  }
+  const padX = 36, padTop = 64, padBottom = 36
+  const groupNode = toFlowNode({
+    id: newId(),
+    type: 'group',
+    position: { x: Math.round(minX - padX), y: Math.round(minY - padTop) },
+    width: Math.round((maxX - minX) + padX * 2),
+    height: Math.round((maxY - minY) + padTop + padBottom),
+    selected: true,
+    data: { title: `分组（${targets.length} 张卡）`, color: 'blue' },
+  })
+  setNodes([groupNode, ...nodes.value.map(n => (n.selected ? { ...n, selected: false } : n))])
+  commit()
 }
 
 // ---- 素材选择器：AI 图片、笔记 ----
@@ -716,6 +1431,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', commit)
   window.removeEventListener('pointermove', onConnectMove)
   clearTimeout(noteTimer); runner.value.dispose(); commit()
+  for (const t of pulseTimers.values()) clearTimeout(t)
+  pulseTimers.clear()
   setNodes([]); setEdges([])
 })
 const zoomPercent = computed(() => Math.round(viewport.value.zoom * 100))
@@ -740,7 +1457,7 @@ const coarseGridOpacity = computed(() => {
 
 <template>
   <section class="canvas-page" aria-label="无限画布">
-    <div ref="board" class="canvas-board" :data-mode="isSpacePressed ? 'hand' : mode" :data-zoom-out="viewport.zoom < 0.4 ? 'true' : null" @dragover.prevent @drop.prevent="onDrop" @dblclick="onDblClick">
+    <div ref="board" class="canvas-board" :data-mode="isSpacePressed ? 'hand' : mode" :data-zoom-out="viewport.zoom < 0.4 ? 'true' : null" :data-agent-open="agentOpen ? 'true' : null" @dragover.prevent @drop.prevent="onDrop" @dblclick="onDblClick">
       <VueFlow :min-zoom="0.1" :max-zoom="4" :connection-mode="ConnectionMode.Strict" :connection-radius="40"
         :snap-to-grid="snapToGrid" :snap-grid="SNAP_GRID"
         :is-valid-connection="isValidConnection" :delete-key-code="DELETE_KEYS" :pan-on-scroll="true" :zoom-on-scroll="false"
@@ -752,6 +1469,7 @@ const coarseGridOpacity = computed(() => {
         <template #node-image="p"><CanvasImageNode v-bind="p" /></template>
         <template #node-video="p"><CanvasVideoNode v-bind="p" /></template>
         <template #node-note="p"><CanvasNoteNode v-bind="p" /></template>
+        <template #node-group="p"><CanvasGroupNode v-bind="p" /></template>
         <template #edge-default="p"><CanvasEdge v-bind="p" /></template>
         <!-- 主网格：大间距 (120px) 线条，低对比度，用于大尺度缩放下的空间定位，不产生莫尔条纹 -->
         <Background
@@ -775,15 +1493,57 @@ const coarseGridOpacity = computed(() => {
       </VueFlow>
 
       <CanvasSwitcher v-model:title="title" :status="status" @back="goList" />
+
+      <ElTooltip :content="agentOpen ? '收起 Agent 创作搭档 (⌘J)' : '打开 Agent 创作搭档 (⌘J)'">
+        <button
+          type="button"
+          class="canvas-agent-toggle"
+          :class="{ 'is-active': agentOpen }"
+          :aria-expanded="agentOpen"
+          aria-label="Agent 创作模式"
+          @click="toggleAgent"
+        >
+          <span v-if="agentStreaming" class="canvas-agent-live-dot" aria-hidden="true" />
+          <IconSparkles v-else :size="16" />
+          <span>Agent</span>
+          <kbd>⌘J</kbd>
+        </button>
+      </ElTooltip>
+
+      <CanvasAgentDrawer
+        v-if="agentMounted"
+        v-show="agentOpen"
+        :open="agentOpen"
+        :canvas-id="currentId"
+        :nodes="nodes"
+        :edges="edges"
+        :selected-nodes="selectedNodes"
+        :viewport="viewport"
+        :runs="runner.runs"
+        :focus-request="agentFocusRequest"
+        :get-board-size="getBoardSize"
+        @close="agentOpen = false"
+        @apply-plan="applyAgentPlan"
+        @run-placed="runPlacedNodes"
+        @focus-node="focusNode"
+        @streaming-change="agentStreaming = $event"
+      />
+
       <CanvasRail :mode="mode" :can-undo="canUndo" :can-redo="canRedo" :selected-generators="selectedGenerators"
         @mode="mode = $event" @add="addCard($event)" @notes="openNotePicker" @assets="openAiPicker" @undo="travel(-1)" @redo="travel(1)" @run="runSelected" />
 
       <!-- 多选卡片浮动快捷对齐工具栏 -->
       <div v-if="selectedNodes.length >= 2" class="canvas-align-bar" :class="{ 'is-below': narrow }" role="toolbar" aria-label="多选对齐">
         <span class="canvas-align-title">已选 {{ selectedNodes.length }} 项</span>
-        <ElTooltip content="左对齐"><button type="button" @click="alignSelected('horizontal')"><IconLayoutAlignLeft :size="16" />左对齐</button></ElTooltip>
-        <ElTooltip content="顶部对齐"><button type="button" @click="alignSelected('vertical')"><IconLayoutAlignTop :size="16" />顶对齐</button></ElTooltip>
-        <ElTooltip content="按顺序等间距排开"><button type="button" @click="alignSelected('distribute')"><IconArrowRight :size="16" />横向分布</button></ElTooltip>
+        <ElTooltip content="左对齐"><button type="button" @click="alignSelected('horizontal')"><IconLayoutAlignLeft :size="15" />左对齐</button></ElTooltip>
+        <ElTooltip content="顶部对齐"><button type="button" @click="alignSelected('vertical')"><IconLayoutAlignTop :size="15" />顶对齐</button></ElTooltip>
+        <ElTooltip content="横向等间距排开"><button type="button" @click="alignSelected('distribute')"><IconArrowRight :size="15" />横排</button></ElTooltip>
+        <ElTooltip content="纵向等间距排开"><button type="button" @click="alignSelected('distribute-y')"><IconArrowDown :size="15" />竖排</button></ElTooltip>
+        <ElTooltip content="自动排成整齐多列网格"><button type="button" @click="alignSelected('grid')"><IconLayoutGrid :size="15" />网格整理</button></ElTooltip>
+        <ElTooltip content="用分组框包裹所选卡片 (⌘G)"><button type="button" @click="groupSelected"><IconSitemap :size="15" />打组框</button></ElTooltip>
+        <ElTooltip v-if="selectedGenerators" content="按连线层级依次运行所选生成卡 (⌘↵)">
+          <button type="button" class="is-accent" @click="runSelected"><IconPlayerPlay :size="15" />运行 ({{ selectedGenerators }})</button>
+        </ElTooltip>
       </div>
 
       <div class="canvas-zoom" role="group" aria-label="缩放与视图控制">
@@ -816,7 +1576,9 @@ const coarseGridOpacity = computed(() => {
             <li><span>按住空格 + 拖动</span><kbd>Space + Drag</kbd></li>
             <li><span>双指平移 / 滚轮平移</span><kbd>Trackpad / Scroll</kbd></li>
             <li><span>触控板捏合 / ⌘ + 滚轮缩放</span><kbd>Pinch / ⌘ + Scroll</kbd></li>
-            <li><span>适应全部卡片到屏幕</span><kbd>左下角 适应视图</kbd></li>
+            <li><span>适应全部卡片到屏幕</span><kbd>⇧ + 1</kbd></li>
+            <li><span>恢复 100% 缩放</span><kbd>⌘ + 0</kbd></li>
+            <li><span>聚焦到选中的卡片</span><kbd>F</kbd></li>
           </ul>
         </div>
         <div class="canvas-shortcut-group">
@@ -835,6 +1597,7 @@ const coarseGridOpacity = computed(() => {
         <div class="canvas-shortcut-group">
           <h3>生成与运行</h3>
           <ul>
+            <li><span>打开 / 收起 AI 创作搭档</span><kbd>⌘ + J</kbd></li>
             <li><span>一键依次运行所选卡片</span><kbd>⌘ + Enter</kbd></li>
             <li><span>连线重连</span><kbd>拖拽已有连线端点即可重新绑定</kbd></li>
           </ul>
@@ -858,6 +1621,108 @@ const coarseGridOpacity = computed(() => {
       </ul>
     </AppDialog>
 
-    <AppDialog v-model="previewOpen" title="查看图片" :width="900"><img class="canvas-preview-large" :src="preview" alt="放大的图片" /></AppDialog>
+    <AppDialog v-model="gallery.open" :title="gallery.items.length > 1 ? `图片对比 (${gallery.index + 1} / ${gallery.items.length})` : '查看图片'" :width="940">
+      <div v-if="currentGalleryItem" class="canvas-lightbox">
+        <div class="canvas-lightbox-stage">
+          <button v-if="gallery.items.length > 1" type="button" class="canvas-lightbox-nav is-prev" aria-label="上一张" @click="stepGallery(-1)"><IconChevronLeft :size="20" /></button>
+          <div
+            ref="markStageRef"
+            class="canvas-mark-stage"
+            :class="{ 'is-marking': gallery.markMode }"
+            @pointerdown="onMarkPointerDown"
+          >
+            <img class="canvas-preview-large" :src="currentGalleryItem.url" :alt="currentGalleryItem.label || '放大的图片'" draggable="false" />
+            <div
+              v-if="gallery.dragBox"
+              class="canvas-mark-box is-dragging"
+              :style="{
+                left: `${gallery.dragBox.x * 100}%`,
+                top: `${gallery.dragBox.y * 100}%`,
+                width: `${gallery.dragBox.w * 100}%`,
+                height: `${gallery.dragBox.h * 100}%`,
+              }"
+            />
+            <template v-for="(m, mIdx) in gallery.marks" :key="m.index">
+              <div
+                v-if="m.w && m.h"
+                class="canvas-mark-box"
+                :style="{
+                  left: `${m.x * 100}%`,
+                  top: `${m.y * 100}%`,
+                  width: `${m.w * 100}%`,
+                  height: `${m.h * 100}%`,
+                }"
+              >
+                <button
+                  type="button"
+                  class="canvas-mark-pin is-corner"
+                  title="点击移除该框选标记"
+                  @pointerdown.stop
+                  @click.stop="removeMarkAt(mIdx)"
+                >
+                  {{ m.index }}
+                </button>
+              </div>
+              <button
+                v-else
+                type="button"
+                class="canvas-mark-pin"
+                :style="{ left: `${m.x * 100}%`, top: `${m.y * 100}%` }"
+                title="点击移除该标点"
+                @pointerdown.stop
+                @click.stop="removeMarkAt(mIdx)"
+              >
+                {{ m.index }}
+              </button>
+            </template>
+          </div>
+          <button v-if="gallery.items.length > 1" type="button" class="canvas-lightbox-nav is-next" aria-label="下一张" @click="stepGallery(1)"><IconChevronRight :size="20" /></button>
+        </div>
+        <div class="canvas-lightbox-bar">
+          <span class="canvas-lightbox-caption">
+            <template v-if="gallery.markMode">
+              {{ gallery.marks.length ? `已标记 ${gallery.marks.length} 处（点击红圈可移除，继续点击打点或拖拽框选）` : '在图片上点击打点，或按住拖拽框选局部区域（最多 6 处）' }}
+            </template>
+            <template v-else>
+              {{ currentGalleryItem.label || (gallery.items.length > 1 ? `第 ${gallery.index + 1} 张（← / → 切换对比）` : '') }}
+            </template>
+          </span>
+          <div class="canvas-lightbox-actions">
+            <el-button
+              v-if="gallery.nodeId"
+              :type="gallery.markMode ? 'warning' : 'default'"
+              @click="gallery.markMode = !gallery.markMode"
+            >
+              <IconFocus2 :size="15" />{{ gallery.markMode ? '退出标点' : '标点改图' }}
+            </el-button>
+            <el-button
+              v-if="gallery.marks.length"
+              @click="gallery.marks = []"
+            >
+              <IconEraser :size="15" />清空标点
+            </el-button>
+            <el-button
+              v-if="gallery.nodeId && gallery.marks.length"
+              type="primary"
+              @click="sendMarksToAgent"
+            >
+              <IconSparkles :size="15" />发给 Agent 局部改图 ({{ gallery.marks.length }})
+            </el-button>
+            <el-button v-if="gallery.nodeId && currentGalleryItem.index >= 0" @click="extractImage(gallery.nodeId, currentGalleryItem.index); gallery.open = false">
+              <IconExternalLink :size="15" />拆出到画布
+            </el-button>
+            <a class="el-button" :class="{ 'el-button--primary': !gallery.marks.length }" :href="currentGalleryItem.url + '?download=1'" download><IconDownload :size="15" />下载原图</a>
+          </div>
+        </div>
+      </div>
+    </AppDialog>
+
+    <CanvasImageEditDialog
+      v-model="imageEdit.open"
+      :node-id="imageEdit.nodeId"
+      :result="imageEdit.result"
+      :ratio="imageEdit.ratio"
+      @applied="onImageEditApplied"
+    />
   </section>
 </template>

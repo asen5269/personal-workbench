@@ -4,8 +4,8 @@ import { badRequest, httpError } from './http-error.js'
 import { cleanConfig, upstreamError } from './rewrite.js'
 import { cleanCanvas } from './canvas.js'
 import {
-  DIRECTOR_CARDS, DEFAULT_LOCKS, VISUAL_BASE_TYPES,
-  normalizeLocks, findDirectorCard, recommendDirectorCards, buildStylePreviewPrompt,
+  DIRECTOR_CARDS, DEFAULT_LOCKS, VISUAL_BASE_TYPES, VIDEO_MODEL_SPECS,
+  normalizeLocks, findDirectorCard, findVideoModel, recommendDirectorCards, buildStylePreviewPrompt,
 } from './drama-presets.js'
 import { combatGuide } from './drama-combat.js'
 import { validateEpisodeScript, checkAssetBlocks, checkFeedGate, diffScriptFeed, checkPrevis, autofixFeedText } from './drama-qc.js'
@@ -460,8 +460,9 @@ function extractImageRef(url) {
 function buildStyleSummaryText(project) {
   const sb = project.style_bible || defaultStyleBible()
   const lk = project.locks || DEFAULT_LOCKS
+  const vm = findVideoModel(lk.videoModel)
   return [
-    `【全局视觉定调】${project.title}（${lk.visualBase} · ${project.aspect_ratio} · Seedance ${lk.videoModel}）`,
+    `【全局视觉定调】${project.title}（${lk.visualBase} · ${project.aspect_ratio} · ${vm.name}）`,
     sb.era ? `时代背景：${sb.era}` : '',
     sb.artDirection ? `整体画风：${sb.artDirection}` : '',
     sb.lighting ? `光影基调：${sb.lighting}` : '',
@@ -532,10 +533,11 @@ export function buildSynthesizedFeedMd({ project, episode, assets, shots, custom
     return episode.feed_md.trim()
   }
   const lk = project.locks || DEFAULT_LOCKS
+  const vm = findVideoModel(lk.videoModel)
   const sb = project.style_bible || defaultStyleBible()
   const card = findDirectorCard(lk.directorCardId, customCards)
   const assetById = new Map(assets.map(a => [a.id, a]))
-  const segLimit = lk.videoModel === '2.0' ? 15 : 28
+  const segLimit = vm.feedTargetSec
   const segments = []
   let cur = []
   let curSec = 0
@@ -559,7 +561,7 @@ export function buildSynthesizedFeedMd({ project, episode, assets, shots, custom
     lines.push(`### 段${sIdx + 1}（段${sIdx + 1}/${segments.length} · 时长 ${total}s）`)
     lines.push('')
     lines.push('```text')
-    lines.push(`【画幅风格】${project.aspect_ratio} 横屏, ${sb.era || card.eraHint}, ${card.phrase}${lk.videoModel === '2.0' ? ' model=seedance-2.0' : ''}`)
+    lines.push(`【画幅风格】${project.aspect_ratio} 横屏, ${sb.era || card.eraHint}, ${card.phrase}${vm.styleTag}`)
 
     const usedAssets = new Map()
     group.forEach(sh => {
@@ -614,6 +616,7 @@ export function buildSynthesizedFeedMd({ project, episode, assets, shots, custom
 export function buildMarkdownBundle({ project, episode, assets, shots, customCards = [] }) {
   const ep = epTag(episode.ep_no)
   const lk = project.locks || DEFAULT_LOCKS
+  const vm = findVideoModel(lk.videoModel)
   const sb = project.style_bible || defaultStyleBible()
   const card = findDirectorCard(lk.directorCardId, customCards)
   const assetById = new Map(assets.map(a => [a.id, a]))
@@ -682,7 +685,7 @@ export function buildMarkdownBundle({ project, episode, assets, shots, customCar
     '| 项 | 内容 |',
     '|---|---|',
     `| 素材来源 | ${project.source_type === 'novel' ? '② 改编' : '① 原创'} |`,
-    `| 模型版本 | Seedance ${lk.videoModel} |`,
+    `| 模型版本 | ${vm.name} |`,
     `| 成片画幅 | ${project.aspect_ratio} |`,
     `| 段缝衔接 | ${lk.segmentTransition} |`,
     `| 角色板式 | ${lk.charLayout} |`,
@@ -746,6 +749,7 @@ export function parseFeedSegments(feedMd) {
 function buildCanvasPayload({ project, episode, assets, shots }) {
   const ratio = project.aspect_ratio === '9:16' ? '9:16' : '16:9'
   const videoSize = ratio === '9:16' ? '720x1280' : '1280x720'
+  const vm = findVideoModel((project.locks || DEFAULT_LOCKS).videoModel)
   const nodes = []
   const edges = []
   const sb = project.style_bible || defaultStyleBible()
@@ -848,7 +852,7 @@ function buildCanvasPayload({ project, episode, assets, shots }) {
         const local = localIndex.get(`图${num}`)
         return local ? `@图${local}` : full
       })
-      const sec = Math.max(4, Math.min(30, Math.round(seg.duration || 12)))
+      const sec = Math.max(4, Math.min(vm.maxSec, Math.round(seg.duration || Math.min(12, vm.maxSec))))
       nodes.push({
         id: vidId,
         type: 'video',
@@ -897,7 +901,9 @@ function buildCanvasPayload({ project, episode, assets, shots }) {
       }
 
       const vidId = randomUUID()
-      const sec = [4, 8, 12].reduce((a, b) => (Math.abs(b - (shot.duration_sec || 5)) < Math.abs(a - (shot.duration_sec || 5)) ? b : a), 8)
+      const presets = vm.canvasSecPresets || [4, 8, 12]
+      const fallbackSec = presets.includes(8) ? 8 : presets[presets.length - 1]
+      const sec = presets.reduce((a, b) => (Math.abs(b - (shot.duration_sec || 5)) < Math.abs(a - (shot.duration_sec || 5)) ? b : a), fallbackSec)
       nodes.push({
         id: vidId,
         type: 'video',
@@ -1012,6 +1018,7 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
       directorCards: [...customCards, ...DIRECTOR_CARDS.map(c => attachPreview(c, previews))],
       customCards,
       defaultLocks: DEFAULT_LOCKS,
+      videoModels: VIDEO_MODEL_SPECS,
       laoliEngineReady: true,
     }
   })
@@ -1545,14 +1552,15 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
 
     const epCode = epTag(ep.ep_no)
     const lk = project.locks || DEFAULT_LOCKS
+    const vm = findVideoModel(lk.videoModel)
     const chars = listAssets(project.id).filter(a => a.kind === 'character')
     const charHint = chars.length ? `已有角色档案：\n${chars.map(c => `- ${c.name}：${c.appearance || '待补充'}`).join('\n')}` : ''
     const planHint = seriesPlanContext(project.series_plan, ep.ep_no)
 
     const targetSec = Number(ep.target_seconds) > 0 ? Number(ep.target_seconds) : 0
     const durationRule = targetSec
-      ? `目标时长约 ${targetSec} 秒（适配 Seedance ${lk.videoModel}）。`
-      : `不预设强制总时长，顺应原著冲突与戏剧节奏自然展开，完整保留关键事件、反转与情感递进，不要为凑时长强行删戏或水字数（适配 Seedance ${lk.videoModel}）。`
+      ? `目标时长约 ${targetSec} 秒（适配 ${vm.name}，单段上限 ${vm.maxSec} 秒）。`
+      : `不预设强制总时长，顺应原著冲突与戏剧节奏自然展开，完整保留关键事件、反转与情感递进，不要为凑时长强行删戏或水字数（适配 ${vm.name}，单段上限 ${vm.maxSec} 秒）。`
 
     const data = await callJsonLlm(fetchImpl, config, [
       {
@@ -1584,7 +1592,7 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
       {
         role: 'user',
         content: [
-          `项目：${project.title}（${lk.visualBase} / ${project.aspect_ratio} / Seedance ${lk.videoModel}）`,
+          `项目：${project.title}（${lk.visualBase} / ${project.aspect_ratio} / ${vm.name}）`,
           planHint,
           charHint,
           instruction ? `编剧要求：${instruction}` : '',
@@ -1704,11 +1712,22 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
   ⑤ 图底横向细节条 + 英文负向词：写明「四格正下方另设一条横向细节条，左侧为一条水平灰色声纹波形图案，右侧渲染清晰英文图底音色速览标签：\`{voiceLabel}\`。除图底该行标签外全图零其他文字、零编号、零视角名。」文末另起一行写全套英文 \`negative prompt: fifth panel, extra panel, five-panel layout, different face, second recognizable face, mosaic, pixelated, headless, cropped shoes, cropped feet, holding prop, shallow depth of field, text labels, Chinese characters, watermark\`（再追加该角色专属反漂移排异词）。绝对禁止出现「主图」「马赛克」「headless」在正向正文里。`
 
     const sceneRule = lk.sceneScheme === '双图方案C+'
-      ? '【场景方案：双图方案 C+（16:9 五宫格，约 350~600 字）】image_prompt 必须只写给生图模型看的纯画面语言：以「16:9 横屏，全图共 5 格，左 2/3 无剖面高角全景 + 右 1/3 纵向正面/背面/左侧/右侧四向无人空镜，纯无人空镜」开头，用自然段落写清时代与空间陈设细节、五格各自视角构图、统一画风与有源光影、格内极小编号 1~5 与纯净无人物无水印要求。严禁在 image_prompt 正文写入「双图方案」「C+」「场景定位」「五宫格内容分配」「参考场景锁定模式」「中文固定锚点」「降级条款」等工程设定词。'
+      ? '【场景方案：双图方案 C+（16:9 五宫格，约 350~600 字）】image_prompt 必须只写给生图模型看的纯画面语言：以「16:9 横屏，全图共 5 格，左 2/3 无剖面高角全景 + 右 1/3 纵向正面/背面/左侧/右侧四向无人空镜，纯无人空镜」开头，用自然段落写清时代与空间陈设细节、五格各自视角构图、统一画风与有源光影、格内极小编号 1~5；文末以「禁止：」写明负向要素（严禁任何人物、彩棋人偶、3D正交等轴测沙盘模型、纯白无缝背景、矮墙剖面、拆顶、水印、Logo）。严禁在 image_prompt 正文写入「双图方案」「C+」「场景定位」「五宫格内容分配」「参考场景锁定模式」「中文固定锚点」「降级条款」等工程设定词。'
       : '【场景方案：二合一方案 C++（约 300~550 字，禁止缩写）】image_prompt 必须只写给生图模型看的纯画面语言：以「16:9 横屏单幅 45° 正交等轴测实景空间图，纯白无缝背景，完整保留四面通顶高墙与头顶天花板材质（若为室外露天场景则按自然地形边界与天光呈现，不硬造房屋墙顶），无矮墙剖面，内部用纯色无五官圆头人偶标出人物初始位置」开头；随后用自然段展开：① 空间布局（各方向墙体/地形边界、门窗家具陈设与材质）；② 人物初始站位（逐人写出位置、朝向与高饱和纯色人偶颜色）；③ 材质与有源光影；文末另起一行以「禁止：」收口负向画面要素。严禁在 image_prompt 正文写入「二合一方案」「C++」「同时承担场景母版与初始站位参考」「坐标锚点」「替换坐标」「负向约束」等工程设定词或括号备注。'
 
+    const existingChars = existing.filter(a => a.kind === 'character')
+    const charDedupBlock = existingChars.length
+      ? `【全剧角色面部排重禁区（硬性约束）】下方已有角色的脸型骨相、发型与唯一面部记忆点均已被永久占用，新增角色必须与其拉开明显区分，严禁复用意象或部位相同的面部记忆点（例如已有角色占用右眉尾缺口/划痕，新角色严禁再使用任何眉尾缺口/断眉/眉疤，须改用其他完全不同的部位或自然特征，并在 negative prompt 中排除撞车特征）：\n${existingChars.map(c => {
+        const desc = [c.lock_phrase, c.appearance].filter(Boolean).join('；').slice(0, 140)
+        return `- @${c.extra?.assetNo || ''} ${c.name}：${desc || '待补充'}`
+      }).join('\n')}`
+      : ''
+
     const incrementalHint = isIncremental
-      ? `【增量模式】本项目已有以下全剧资产（请直接跳过、不要重复重写已有条目！）：\n${existing.map(a => `- @${a.extra?.assetNo || ''} [${a.kind}] ${a.name}`).join('\n')}\n只输出本集【全新出现】的核心角色/新场景/新道具；如均已被已有资产覆盖，可返回空数组 []。`
+      ? [
+          `【增量模式】本项目已有以下全剧资产（请直接跳过、不要重复重写已有条目！）：\n${existing.map(a => `- @${a.extra?.assetNo || ''} [${a.kind}] ${a.name}`).join('\n')}\n只输出本集【全新出现】的核心角色/新场景/新道具；如均已被已有资产覆盖，可返回空数组 []。`,
+          charDedupBlock,
+        ].filter(Boolean).join('\n\n')
       : ''
 
     const data = await callJsonLlm(fetchImpl, config, [
@@ -1720,6 +1739,7 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
 2. 时代与画风隔离：时代背景「${sb.era || '贴合剧本'}」，影像基底「${lk.visualBase}」（参考导演美学仅取时代与写实材质，角色/道具立绘一律采用纯浅灰无缝背景与均匀棚拍平光，绝不带入「浅景深/硬切快刃/夜雨抽帧」等分镜词；场景图按实际剧情光影编写）。
 3. ${charRule}
    每个角色必须提供：ageAnchor（如17~18岁）、bodyAnchor（如173cm·180斤，6.5头身）、identityTriplet（身份外观三件套）、antiDrift（反漂移清单）、voice_desc（2~4句英文 Voice Description，不进图）、voiceLabel（≤8词英文音色速览标签）、lock_phrase（跨镜连戏锁定词）、image_prompt（${langDesc} 编写，完整展开上述5段，约450~850字）。
+   【跨角色排异铁律】同批拆出的多个角色之间、以及新角色与已有角色之间，脸型骨相、发型、唯一面部记忆点（具体部位与形态）与服装轮廓必须彼此排异，严禁多名角色撞用同一部位的缺口/断眉/疤痕/痣。
 4. ${sceneRule}
 5. 每个关键道具（约 180~300 字）：image_prompt 只写纯画面语言，写明「16:9 横屏纯净单体静物图，纯浅灰中性哑光无缝背景，45° 轻微俯拍将唯一物体完整居中展示，禁止拆分四宫格，绝对禁止出现人物、人手或手持展示」，依次描述外观尺寸与材质、棚拍布光质感，文末以「禁止：」写明负向要素（不写入「道具设定图」「【外观与材质】」「【负向约束】」等工程设定词）。
 6. 只返回一个 JSON 对象：
@@ -1837,6 +1857,88 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
     return { assets: listAssets(project.id), incremental: isIncremental, added: nextRows.length }
   })
 
+  // ---------- 7b. 安全原地按当前方案重写已有场景资产提示词（不删任何资产、不改 ID/图号） ----------
+  app.post('/api/drama/projects/:id/assets/rewrite-scheme', async req => {
+    const config = cleanConfig(req.body?.config)
+    const project = requireProject(req.params.id)
+    const existing = listAssets(project.id)
+    const wantedIds = Array.isArray(req.body?.assetIds) ? new Set(req.body.assetIds.map(x => str(x, 64)).filter(Boolean)) : null
+    const targets = existing.filter(a => a.kind === 'scene' && (!wantedIds || wantedIds.has(a.id)))
+    if (!targets.length) throw badRequest('当前项目没有可重写的场景资产')
+
+    const lk = project.locks || DEFAULT_LOCKS
+    const sb = project.style_bible || defaultStyleBible()
+    const langDesc = project.prompt_language === 'en' ? 'English' : '简体中文'
+    const sceneRule = lk.sceneScheme === '双图方案C+'
+      ? '【目标方案：双图方案 C+（16:9 五宫格无人空镜，约 350~600 字）】以「16:9 横屏，全图共 5 格，左 2/3 无剖面高角全景 + 右 1/3 纵向正面/背面/左侧/右侧四向无人空镜，纯无人空镜」开头；写清时代与空间陈设细节、五格各自视角构图、统一画风与有源光影、角落极小编号 1~5；文末「禁止：」必须禁止任何人物、彩棋人偶、3D正交等轴测沙盘模型、纯白无缝背景、矮墙剖面、拆顶、水印、Logo。严禁在正文写入工程设定词。'
+      : '【目标方案：二合一方案 C++（约 300~550 字）】以「16:9 横屏单幅 45° 正交等轴测实景空间图，纯白无缝背景，完整保留四面通顶高墙与头顶天花板材质（若为室外露天场景则按自然地形边界与天光呈现，不硬造房屋墙顶），无矮墙剖面，内部用纯色无五官圆头人偶标出人物初始位置」开头；写清空间布局、人物初始站位（纯色无五官圆头人偶）、材质与有源光影；文末以「禁止：」收口。严禁写入工程设定词。'
+
+    const data = await callJsonLlm(fetchImpl, config, [
+      {
+        role: 'system',
+        content: `你是漫剧老李资产提示词重写引擎。请把以下已有场景资产的生图提示词原地改写为当前锁定的场景方案，完整保留每个场景的物理空间、时代细节、东南西北陈设与光源方向，绝不删减或合并场景。
+硬性规则：
+1. ${sceneRule}
+2. 时代背景：「${sb.era || '贴合原场景'}」；影像基底：「${lk.visualBase}」；语言：${langDesc}。
+3. 必须严格按传入的 id 逐条返回，只返回 JSON：
+{
+  "scenes": [
+    {
+      "id": "原场景 id",
+      "outfit_or_layout": "精简空间布局说明（不写旧方案字样）",
+      "wiringControl": "锁定控制项",
+      "image_prompt": "按目标方案重写后的完整自包含生图提示词"
+    }
+  ]
+}`,
+      },
+      {
+        role: 'user',
+        content: [
+          `项目：${project.title}（${lk.visualBase} / ${project.aspect_ratio} / 目标场景方案：${lk.sceneScheme}）`,
+          sb.fixedRules ? `固定视觉规则：${sb.fixedRules}` : '',
+          `待重写场景清单：\n${targets.map(a => `- id="${a.id}" | ${a.extra?.assetNo || ''} ${a.name}\n  外观与空间：${a.appearance}\n  原布局：${a.outfit_or_layout}\n  原提示词：${a.image_prompt}`).join('\n\n')}`,
+        ].filter(Boolean).join('\n\n'),
+      },
+    ], { temperature: 0.35, timeoutMs: 280000 })
+
+    const items = Array.isArray(data.scenes) ? data.scenes : []
+    const byId = new Map(items.map(x => [str(x?.id, 64), x]))
+    const now = Date.now()
+    let rewritten = 0
+
+    const tx = db.transaction(() => {
+      const upd = db.prepare(`
+        UPDATE drama_assets SET outfit_or_layout=?, image_prompt=?, extra_json=?, updated_at=?
+        WHERE id=? AND project_id=?
+      `)
+      for (const cur of targets) {
+        const next = byId.get(cur.id)
+        const nextPrompt = sanitizeDramaImagePrompt(str(next?.image_prompt, 8000))
+        if (!nextPrompt) continue
+        const curExtra = normalizeAssetExtra(cur.extra_json)
+        const nextExtra = normalizeAssetExtra({
+          ...curExtra,
+          wiringControl: str(next?.wiringControl, 400) || curExtra.wiringControl,
+        })
+        upd.run(
+          str(next?.outfit_or_layout, 2000) || cur.outfit_or_layout,
+          nextPrompt,
+          JSON.stringify(nextExtra),
+          now,
+          cur.id,
+          project.id,
+        )
+        rewritten++
+      }
+      if (rewritten) db.prepare('UPDATE drama_projects SET updated_at = ? WHERE id = ?').run(now, project.id)
+    })
+    tx()
+
+    if (!rewritten) throw httpError(502, '模型未返回有效的重写场景提示词')
+    return { assets: listAssets(project.id), rewritten, sceneScheme: lk.sceneScheme }
+  })
+
   // ---------- 8. AI 流程生成：步骤4 拆分镜（含 3D 防平视特写铁律） ----------
   app.post('/api/drama/projects/:id/episodes/:epId/ai/storyboards', async req => {
     const config = cleanConfig(req.body?.config)
@@ -1848,6 +1950,7 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
     const assets = listAssets(project.id)
     const sb = project.style_bible || defaultStyleBible()
     const lk = project.locks || DEFAULT_LOCKS
+    const vm = findVideoModel(lk.videoModel)
     const card = resolveCard(lk.directorCardId)
     const langDesc = project.prompt_language === 'en' ? 'English' : '简体中文'
     const instruction = str(req.body?.instruction, 1000)
@@ -1864,8 +1967,8 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
 
     const targetSec = Number(ep.target_seconds) > 0 ? Number(ep.target_seconds) : 0
     const storyboardPaceRule = targetSec
-      ? `覆盖剧本全部场次，单镜时长 4~8 秒，总时长贴近 ${targetSec} 秒（每镜一完整物理动作，不拆碎）。`
-      : `完整覆盖剧本全部场次，不设固定镜数与总时长上限——按戏剧冲突与动作节奏自然分镜（每镜一完整物理动作，单镜 4~8 秒、不拆碎），剧情需要几镜就拆几镜。`
+      ? `覆盖剧本全部场次，${vm.shotPace}，总时长贴近 ${targetSec} 秒（每镜一完整物理动作，不拆碎）。${vm.promptHint ? ` ${vm.promptHint}` : ''}`
+      : `完整覆盖剧本全部场次，不设固定镜数与总时长上限——按戏剧冲突与动作节奏自然分镜（每镜一完整物理动作，${vm.shotPace}、不拆碎），剧情需要几镜就拆几镜。${vm.promptHint ? ` ${vm.promptHint}` : ''}`
 
     const data = await callJsonLlm(fetchImpl, config, [
       {
@@ -1901,7 +2004,7 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
       {
         role: 'user',
         content: [
-          `项目：${project.title}（${lk.visualBase} / ${project.aspect_ratio} / Seedance ${lk.videoModel}）`,
+          `项目：${project.title}（${lk.visualBase} / ${project.aspect_ratio} / ${vm.name}，单段上限 ${vm.maxSec} 秒）`,
           `整体画风：${card.phrase}；${sb.lighting || ''}；固定项：${sb.fixedRules || ''}`,
           assetSummary ? `可用资产与连戏锁定词：\n${assetSummary}` : '暂无预拆资产',
           instruction ? `分镜补充要求：${instruction}` : '',
@@ -1957,9 +2060,10 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
     if (!shots.length) throw badRequest('请先拆分镜，再生成故事板图')
 
     const lk = project.locks || DEFAULT_LOCKS
+    const vm = findVideoModel(lk.videoModel)
     const sb = project.style_bible || defaultStyleBible()
     const card = resolveCard(lk.directorCardId)
-    const cap = lk.videoModel === '2.0' ? 15 : 30
+    const cap = vm.maxSec
     const segs = groupShotsIntoSegments(shots, cap)
     const assetById = new Map(assets.map(a => [a.id, a]))
     const assetLine = a => `${a.extra?.assetNo || ''}=${a.name}（${a.kind === 'character' ? '人物' : a.kind === 'scene' ? '场景' : '道具'}${a.lock_phrase ? `，锁定词：${a.lock_phrase}` : ''}）`
@@ -1989,7 +2093,7 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
       {
         role: 'user',
         content: [
-          `项目：${project.title} | ${project.aspect_ratio} | Seedance ${lk.videoModel}（单段上限 ${cap} 秒）`,
+          `项目：${project.title} | ${project.aspect_ratio} | ${vm.name}（单段上限 ${cap} 秒）`,
           sb.era ? `时代背景：${sb.era}` : '',
           segText,
         ].filter(Boolean).join('\n\n'),
@@ -2030,18 +2134,19 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
     if (!shots.length) throw badRequest('请先拆分镜，再封装七段式投喂稿')
 
     const lk = project.locks || DEFAULT_LOCKS
+    const vm = findVideoModel(lk.videoModel)
     const sb = project.style_bible || defaultStyleBible()
     const card = resolveCard(lk.directorCardId)
-    const segRange = lk.videoModel === '2.0' ? '12~15s（上限15s）' : '25~30s（上限30s）'
+    const segRange = vm.segRange
     const combat = combatGuide(lk.combatTier)
     const combatBlock = combat ? `\n\n${combat}` : ''
 
     const data = await callJsonLlm(fetchImpl, config, [
       {
         role: 'system',
-        content: `你是漫剧老李投喂封装引擎（sd-feed-engine + sd-qc-engine）。请把以下分镜封装为可直接喂给 Seedance ${lk.videoModel} 的【七段式投喂稿】，同时输出【P4.5 预演故事板】与【P5 跨镜连续性台账】。
+        content: `你是漫剧老李投喂封装引擎（sd-feed-engine + sd-qc-engine）。请把以下分镜封装为可直接喂给 ${vm.name} 的【七段式投喂稿】，同时输出【P4.5 预演故事板】与【P5 跨镜连续性台账】。
 七段式硬规范：
-1. 每段时长 ${segRange}，段内每镜时码从 00:00 起，镜行格式：\`00:00-00:06 [镜头1] 景别 ・ 焦段 ・ 机位角度 ・ 运镜（用途）。画面主体：...。声音：...。台词：【角色（情绪・语速・功能）："..."】\`（注意行首不要写 - 列表符）。
+1. 每段时长 ${segRange}，段内每镜时码从 00:00 起，镜行格式：\`00:00-00:06 [镜头1] 景别 ・ 焦段 ・ 机位角度 ・ 运镜（用途）。画面主体：...。声音：...。台词：【角色（情绪・语速・功能）："..."】\`（注意行首不要写 - 列表符）。${vm.promptHint ? `\n   - ${vm.promptHint}` : ''}
 2. 每段必须包含全部七栏：\`【画幅风格】\`（带 ${project.aspect_ratio}、年代锚、${card.phrase}）、\`【场景资产】\`（用 @图N 并附时段光影五件套）、\`【核心人物】\`（用 @人名（图N，声线锁：...）不重复展开废话）、\`【站位声明】\`（五要素+机位侧+固定可见锚）、\`【时间轴分镜】\`、\`【音效】\`、\`【强制禁止项】\`（前中段零禁项，≤6 条放段尾）。
 3. 段标题写成 \`### 段1（段1/N · 时长 Xs · 本段主题）\`，正文包在 \`\`\`text ... \`\`\` 内，并在段前附「相邻段边界推荐表」（段缝衔接：${lk.segmentTransition}）。
 4. previs_md（P4.5 预演故事板）写给人看、用大白话，结构固定：
@@ -2059,7 +2164,7 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
       {
         role: 'user',
         content: [
-          `项目：${project.title} | Seedance ${lk.videoModel} | ${project.aspect_ratio} | 段缝：${lk.segmentTransition} | 场景方案：${lk.sceneScheme}`,
+          `项目：${project.title} | ${vm.name} | ${project.aspect_ratio} | 段缝：${lk.segmentTransition} | 场景方案：${lk.sceneScheme}`,
           `时代背景：${sb.era}`,
           `资产台账：\n${assets.map(a => `- ${a.extra?.assetNo || ''} [${a.kind}] ${a.name} | 声线=${a.voice_desc || '无'}`).join('\n')}`,
           ep.script_md ? `本集剧本（台词必须逐句写进对应镜头的「台词：」里，不得遗漏或改写原意）：\n${String(ep.script_md).slice(0, 12000)}` : '',
@@ -2088,6 +2193,7 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
     const skip = output => ({ ok: true, skipped: true, output })
 
     const lk = project.locks || DEFAULT_LOCKS
+    const vm = findVideoModel(lk.videoModel)
     const assetRes = assets.length
       ? checkAssetBlocks(bundle['资产提示词与接线单.md'], { minBlocks: 1 })
       : skip('暂无资产')
@@ -2131,7 +2237,7 @@ export function registerDrama(app, db, { fetchImpl = fetch } = {}) {
     const checks = [
       { key: 'script', label: '分集剧本检查', script: 'builtin:episode', ...scriptRes },
       { key: 'asset', label: '资产描述检查', script: 'builtin:assets', ...assetRes },
-      { key: 'feed', label: `投喂闸门（Seedance ${lk.videoModel}）`, script: 'builtin:feed', ...feedRes },
+      { key: 'feed', label: `投喂闸门（${vm.name}）`, script: 'builtin:feed', ...feedRes },
       { key: 'dialogue', label: '台词对照', script: 'builtin:dialogue', ...dialogueRes },
       { key: 'previs', label: 'P4.5 预演检查', script: 'builtin:previs', ...previsRes },
     ]

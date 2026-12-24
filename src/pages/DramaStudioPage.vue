@@ -35,10 +35,16 @@ const PROMPT_LANGS = [
   { value: 'zh-CN', label: '中文提示词' },
   { value: 'en', label: '英文提示词' },
 ]
-const VIDEO_MODELS = [
-  { value: '2.5', label: 'Seedance 2.5（单段≤30s·自配音）' },
-  { value: '2.0', label: 'Seedance 2.0（单段≤15s·分段门）' },
+const DEFAULT_VIDEO_MODELS = [
+  { value: '2.5', name: 'Seedance 2.5', label: 'Seedance 2.5（单段≤30s·自配音）', maxSec: 30 },
+  { value: '2.0', name: 'Seedance 2.0', label: 'Seedance 2.0（单段≤15s·分段门）', maxSec: 15 },
+  { value: 'muse', name: 'Muse 视频', label: 'Muse 视频（单段≤10s·首帧生视频）', maxSec: 10 },
 ]
+const videoModels = ref(DEFAULT_VIDEO_MODELS)
+function videoModelName(value) {
+  const found = videoModels.value.find(m => m.value === value)
+  return found?.name || (value ? `Seedance ${value}` : 'Seedance 2.5')
+}
 const SEGMENT_TRANSITIONS = ['换机位硬切', '末帧定格', '空镜过渡', '技巧型转场']
 const CHAR_LAYOUTS = ['16:9四格纯图板', '3:2八格拼版']
 const SCENE_SCHEMES = ['二合一方案C++', '双图方案C+']
@@ -461,6 +467,7 @@ async function loadPresets() {
   try {
     const res = await request('/api/drama/presets')
     directorCards.value = res.directorCards || []
+    if (Array.isArray(res.videoModels) && res.videoModels.length) videoModels.value = res.videoModels
     if (res.defaultLocks) Object.assign(createForm.locks, res.defaultLocks)
   } catch {}
 }
@@ -1159,6 +1166,15 @@ function stopBatchStylePreviews() {
 async function generateAssets(rebuild = false) {
   const config = requireChatConfig()
   if (!config || !activeEpisode.value) return
+  if (rebuild && assets.value.length) {
+    try {
+      await ElMessageBox.confirm(
+        `「全量重拆」会清空全剧现有的 ${assets.value.length} 个资产，并仅按当前分集剧本重新提取，其他分集的角色/场景/道具会丢失且分镜图号绑定可能断开。如果只是切换了场景方案，请改用「按当前方案原地重写场景提示词」。确认继续全量重拆吗？`,
+        '确认全量重拆',
+        { type: 'warning', confirmButtonText: '仍要全量重拆', cancelButtonText: '取消' },
+      )
+    } catch { return }
+  }
   busy.assets = true
   assetsError.value = ''
   try {
@@ -1177,6 +1193,27 @@ async function generateAssets(rebuild = false) {
     }
   } catch (e) {
     assetsError.value = e.message || '资产拆解失败'
+    ElMessage.error(assetsError.value)
+  } finally {
+    busy.assets = false
+  }
+}
+
+async function rewriteSceneSchemePrompts() {
+  const config = requireChatConfig()
+  if (!config || !project.value) return
+  busy.assets = true
+  assetsError.value = ''
+  try {
+    const res = await request(
+      `/api/drama/projects/${project.value.id}/assets/rewrite-scheme`,
+      jsonPost({ config }),
+    )
+    assets.value = normalizeUiAssets(res.assets)
+    assetTracker.reset(assets.value)
+    ElMessage.success(`已按「${res.sceneScheme}」原地重写 ${res.rewritten} 个场景提示词，原有图号与角色/道具均已保留`)
+  } catch (e) {
+    assetsError.value = e.message || '重写场景提示词失败'
     ElMessage.error(assetsError.value)
   } finally {
     busy.assets = false
@@ -1598,7 +1635,7 @@ onMounted(() => {
       <div class="drama-head">
         <div class="drama-head-title">
           <h2>剧本工坊</h2>
-          <p>把小说或灵感改成分集剧本、分镜首帧和 Seedance 投喂稿</p>
+          <p>把小说或灵感改成分集剧本、分镜首帧和视频投喂稿</p>
         </div>
         <div class="drama-head-actions">
           <el-input v-model="projQuery" placeholder="搜索剧本项目" clearable style="width:200px">
@@ -1665,7 +1702,7 @@ onMounted(() => {
       :visual-forms="VISUAL_FORMS"
       :aspect-ratios="ASPECT_RATIOS"
       :prompt-langs="PROMPT_LANGS"
-      :video-models="VIDEO_MODELS"
+      :video-models="videoModels"
       :segment-transitions="SEGMENT_TRANSITIONS"
       :char-layouts="CHAR_LAYOUTS"
       :scene-schemes="SCENE_SCHEMES"
@@ -1721,7 +1758,7 @@ onMounted(() => {
               </button>
             </div>
             <small class="ds-topbar-sub">
-              Seedance {{ project.locks?.videoModel || '2.5' }} · {{ project.aspect_ratio }} · {{ project.locks?.visualBase || project.visual_form }}
+              {{ videoModelName(project.locks?.videoModel) }} · {{ project.aspect_ratio }} · {{ project.locks?.visualBase || project.visual_form }}
               <template v-if="/^R[123]$/.test(project.locks?.combatTier || '')"> · 打戏 {{ project.locks.combatTier }}</template>
             </small>
           </div>
@@ -1802,6 +1839,7 @@ onMounted(() => {
           :episode-label="activeEpisodeCode"
           @switch-episode="id => enterEpisode(id)"
           @generate-assets="generateAssets"
+          @rewrite-scene-scheme="rewriteSceneSchemePrompts"
           @save-asset="saveAsset"
           @save-and-regenerate="saveAndRegenerateAsset"
           @delete-asset="deleteAsset"
@@ -1842,6 +1880,7 @@ onMounted(() => {
           v-else-if="episodeTab === 'feed'"
           :project="project"
           :episode="activeEpisode"
+          :video-models="videoModels"
           :check-result="checkResult"
           :busy-feed="busy.feed"
           :busy-check="busy.check"
@@ -1878,7 +1917,7 @@ onMounted(() => {
       :director-cards="directorCards"
       :visual-bases="VISUAL_BASES"
       :aspect-ratios="ASPECT_RATIOS"
-      :video-models="VIDEO_MODELS"
+      :video-models="videoModels"
       :char-layouts="CHAR_LAYOUTS"
       :preview-busy-ids="previewBusyIds"
       :batch-preview="batchPreview"

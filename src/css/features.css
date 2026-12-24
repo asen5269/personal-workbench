@@ -1,52 +1,3 @@
-/* 设置里的面板：数据备份、密码加密、提醒 */
-.settings-menu .el-menu{overflow-x:auto;scrollbar-width:none}
-.settings-menu .el-menu-item{min-width:max-content;padding:0 12px}
-.settings-panel{display:flex;align-items:flex-start;gap:14px;padding:16px 18px;background:var(--color-sunken);border-radius:var(--radius-card)}
-.settings-panel-text{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}
-.settings-panel-text strong{font-size:14px;font-weight:600;color:var(--color-ink)}
-.settings-panel-text span{font-size:12px;line-height:1.6;color:var(--color-muted)}
-.settings-panel-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
-.settings-panel-actions .el-button+.el-button{margin-left:0}
-.settings-panel .el-button svg,.backup-list-head .el-button svg,.vault-actions .el-button svg,.backup-actions .el-button svg{margin-right:4px}
-.settings-panel.is-safe .vault-state-icon{color:var(--color-success)}
-.settings-panel.is-risk .vault-state-icon{color:var(--color-warning)}
-.vault-state-icon{flex-shrink:0;margin-top:1px}
-.backup-settings .settings-panel{flex-direction:column}
-.settings-muted{margin:8px 0;font-size:12px;color:var(--color-muted)}
-.backup-list-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:22px 0 8px}
-.backup-list-head strong{display:block;font-size:14px;font-weight:600}
-.backup-list-head small{font-size:12px;color:var(--color-muted)}
-.backup-list{display:flex;flex-direction:column;gap:2px;max-height:228px;margin:0;padding:0;overflow:auto;list-style:none}
-.backup-list li{display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:12px;min-height:40px;padding:2px 4px 2px 10px;border-radius:var(--radius-small)}
-.backup-list li:nth-child(odd){background:color-mix(in oklab,var(--color-sunken) 60%,transparent)}
-.backup-kind{padding:1px 8px;font-size:11px;border-radius:999px;background:var(--color-accent-soft);color:var(--color-accent)}
-.backup-kind.is-manual{background:var(--color-success-soft);color:var(--color-success)}
-.backup-kind.is-before-restore{background:var(--color-warning-soft);color:var(--color-warning)}
-.backup-time{font-size:13px;font-variant-numeric:tabular-nums}
-.backup-size{font-size:12px;color:var(--color-muted);font-variant-numeric:tabular-nums}
-.backup-actions{display:flex}.backup-actions .el-button+.el-button{margin-left:0}
-.backup-directory{margin-top:10px;word-break:break-all}
-.engine-settings .settings-panel{flex-direction:column}
-.engine-settings code{padding:0 4px;border-radius:4px;background:var(--color-sunken);font-size:12px}
-.engine-list{display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none}
-.engine-list li{display:flex;align-items:center;gap:12px;min-height:48px;padding:8px 6px 8px 10px;border-radius:var(--radius-small)}
-.engine-list li:nth-child(odd){background:color-mix(in oklab,var(--color-sunken) 60%,transparent)}
-.engine-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
-.engine-main strong{font-size:14px;font-weight:600}
-.engine-main small{font-size:12px;color:var(--color-muted)}
-.engine-vendor{margin-left:4px;font-size:12px;font-weight:400;color:var(--color-muted)}
-.engine-meta{font-variant-numeric:tabular-nums}
-.engine-state{flex-shrink:0;color:var(--color-success)}
-.engine-list li.is-missing .engine-state{color:var(--color-muted)}
-.engine-found .engine-list li{background:var(--color-accent-soft)}
-.engine-bad{color:var(--color-warning)}
-.vault-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
-.vault-actions .el-button+.el-button{margin-left:0}
-.vault-form{margin-top:20px}
-.vault-warning{margin:-8px 0 16px;font-size:12px;line-height:1.6;color:var(--color-warning)}
-.vault-form-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
-.vault-form-actions .el-button+.el-button{margin-left:0}
-
 /* 档案库表单：费用一行、密码字段 */
 .cost-row{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.1fr);gap:8px;width:100%}
 .cost-row .el-input-number{width:100%}
@@ -59,18 +10,9 @@
 .secret-tools .el-button svg{margin-right:3px}
 .secret-hint{display:inline-flex;align-items:center;gap:2px;margin-left:auto}
 .vault-alert .el-alert__description{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin:2px 0 0}
-@media(max-width:600px){.cost-row{grid-template-columns:1fr 1fr}.cost-row .el-input-number{grid-column:1/-1}.backup-list li{grid-template-columns:auto 1fr auto;}.backup-size{display:none}}
+@media(max-width:600px){.cost-row{grid-template-columns:1fr 1fr}.cost-row .el-input-number{grid-column:1/-1}}
 
-/* 提醒设置 */
-.reminder-settings .settings-panel{align-items:center}
-.reminder-settings .settings-panel .vault-state-icon{color:var(--color-accent)}
-.reminder-form{margin:20px 0 4px}
-.reminder-form .el-form-item{margin-bottom:16px}
-.reminder-form .el-select,.reminder-form .el-select__wrapper{width:200px}
-.reminder-form .el-date-editor.el-input,.reminder-form .el-date-editor .el-select__wrapper{width:200px}
-.reminder-system{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--color-muted);line-height:1.5}
 .reminder-notice{cursor:pointer}
-@media(max-width:600px){.reminder-form .el-form-item{flex-direction:column;align-items:flex-start}.reminder-form .el-form-item__label{width:auto!important}}
 
 .header-icon-button.is-unlocked{color:var(--color-warning);border-color:color-mix(in oklab,var(--color-warning) 35%,transparent)}
 
@@ -222,18 +164,7 @@ html.has-wallpaper :is(.workspace-content>main,.workspace-content>.workspace-hea
 html[data-wallpaper="aurora"]{--wallpaper-bg:var(--wp-aurora)}
 html[data-wallpaper="dawn"]{--wallpaper-bg:var(--wp-dawn)}
 html[data-wallpaper="dusk"]{--wallpaper-bg:var(--wp-dusk)}
-.wallpaper-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.wallpaper-option{display:flex;flex-direction:column;gap:6px;padding:6px;border:0;border-radius:14px;background:transparent;color:var(--color-ink);font-size:12px;text-align:center}
-.wallpaper-option.selected{box-shadow:inset 0 0 0 2px var(--color-accent);color:var(--color-accent);font-weight:600}
-.wallpaper-swatch{display:grid;place-items:center;height:72px;border-radius:10px;background:var(--color-sunken) center/cover;color:var(--color-muted)}
 [data-wallpaper-preview="aurora"]{background:var(--wp-aurora)}[data-wallpaper-preview="dawn"]{background:var(--wp-dawn)}[data-wallpaper-preview="dusk"]{background:var(--wp-dusk)}
-.wallpaper-image-actions{display:flex;gap:4px;margin-top:10px}
-.wallpaper-image-actions .el-button{margin:0}
-.wallpaper-image-actions .el-button svg{margin-right:4px}
-.wallpaper-form{margin-top:14px}
-.wallpaper-form .el-form-item{margin-bottom:10px}
-.wallpaper-form .el-slider{margin:0 8px}
-@media(max-width:600px){.wallpaper-options{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 /* 常用短语 */
 .snippet-filter{width:100%;height:32px;margin-bottom:8px;padding:0 12px;border:0;border-radius:999px;background:var(--color-sunken);color:var(--color-ink);font-size:13px;outline:0}

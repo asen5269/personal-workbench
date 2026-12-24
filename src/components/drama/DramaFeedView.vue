@@ -8,6 +8,7 @@ import {
 const props = defineProps({
   project: { type: Object, required: true },
   episode: { type: Object, required: true },
+  videoModels: { type: Array, default: () => [] },
   checkResult: { type: Object, default: null },
   busyFeed: Boolean,
   busyCheck: Boolean,
@@ -72,7 +73,15 @@ function checkState(c) {
   return c.ok ? { cls: 'is-pass', text: '通过' } : { cls: 'is-fail', text: '需修改' }
 }
 
-const segLimit = computed(() => (props.project.locks?.videoModel === '2.0' ? 15 : 30))
+const activeVideoModel = computed(() => {
+  const val = props.project.locks?.videoModel || '2.5'
+  const found = props.videoModels.find(m => m.value === val)
+  if (found) return { name: found.name || `Seedance ${val}`, maxSec: Number(found.maxSec) || (val === 'muse' ? 10 : val === '2.0' ? 15 : 30) }
+  if (val === 'muse') return { name: 'Muse 视频', maxSec: 10 }
+  if (val === '2.0') return { name: 'Seedance 2.0', maxSec: 15 }
+  return { name: 'Seedance 2.5', maxSec: 30 }
+})
+const segLimit = computed(() => activeVideoModel.value.maxSec)
 </script>
 
 <template>
@@ -81,7 +90,7 @@ const segLimit = computed(() => (props.project.locks?.videoModel === '2.0' ? 15 
     <div class="ds-toolbar">
       <div class="ds-toolbar-main">
         <h3 class="ds-toolbar-title">投喂稿</h3>
-        <span class="ds-toolbar-note">Seedance {{ project.locks?.videoModel || '2.5' }}，单段不超过 {{ segLimit }} 秒</span>
+        <span class="ds-toolbar-note">{{ activeVideoModel.name }}，单段不超过 {{ segLimit }} 秒</span>
       </div>
       <div class="ds-toolbar-actions">
         <el-button @click="emit('save-episode')"><IconDeviceFloppy :size="15" />保存全部</el-button>

@@ -368,6 +368,63 @@ export const DIRECTOR_CARDS = [
   }
 })
 
+export const VIDEO_MODEL_SPECS = [
+  {
+    value: '2.5',
+    name: 'Seedance 2.5',
+    label: 'Seedance 2.5（单段≤30s·自配音）',
+    maxSec: 30,
+    feedTargetSec: 28,
+    segRange: '25~30s（上限30s）',
+    shotPace: '单镜时长 4~8 秒',
+    imgLimit: 30,
+    wordBudget: [3600, 4000],
+    forbidSfxHitStop: false,
+    forbidStartEndFrame: false,
+    styleTag: '',
+    canvasSecPresets: [4, 8, 12],
+    promptHint: '',
+  },
+  {
+    value: '2.0',
+    name: 'Seedance 2.0',
+    label: 'Seedance 2.0（单段≤15s·分段门）',
+    maxSec: 15,
+    feedTargetSec: 15,
+    segRange: '12~15s（上限15s）',
+    shotPace: '单镜时长 4~8 秒',
+    imgLimit: 9,
+    wordBudget: [2900, 3000],
+    forbidSfxHitStop: true,
+    forbidStartEndFrame: true,
+    styleTag: ' model=seedance-2.0',
+    canvasSecPresets: [4, 8, 12],
+    promptHint: 'Seedance 2.0 约束：每镜单运镜、禁用 [SFX:] 与 Hit-Stop 顿挫词、全面禁用首尾帧写法。',
+  },
+  {
+    value: 'muse',
+    name: 'Muse 视频',
+    label: 'Muse 视频（单段≤10s·首帧生视频）',
+    maxSec: 10,
+    feedTargetSec: 10,
+    segRange: '6~10s（上限10s）',
+    shotPace: '单镜时长 3~5 秒（单段上限 10 秒，方便 2~3 镜拼段或单镜直出）',
+    imgLimit: 9,
+    wordBudget: [2400, 2800],
+    forbidSfxHitStop: true,
+    forbidStartEndFrame: true,
+    styleTag: ' model=muse-video',
+    canvasSecPresets: [4, 6, 8, 10],
+    promptHint: 'Muse 10s 视频约束：单段严格不超过 10 秒、以单首帧参考图直出连续动态为主、每镜一条清晰简单运镜（禁一镜多转折）、禁用 [SFX:] 与 Hit-Stop 顿挫词及首尾帧双图写法。',
+  },
+]
+
+export const VIDEO_MODEL_VALUES = VIDEO_MODEL_SPECS.map(m => m.value)
+
+export function findVideoModel(value) {
+  return VIDEO_MODEL_SPECS.find(m => m.value === value) || VIDEO_MODEL_SPECS[0]
+}
+
 export const DEFAULT_LOCKS = {
   videoModel: '2.5',
   segmentTransition: '换机位硬切',
@@ -387,7 +444,7 @@ export function normalizeLocks(raw) {
   }
   if (!obj || typeof obj !== 'object') obj = {}
   return {
-    videoModel: obj.videoModel === '2.0' ? '2.0' : '2.5',
+    videoModel: VIDEO_MODEL_VALUES.includes(obj.videoModel) ? obj.videoModel : '2.5',
     segmentTransition: ['换机位硬切', '末帧定格', '空镜过渡', '技巧型转场'].includes(obj.segmentTransition)
       ? obj.segmentTransition : '换机位硬切',
     charLayout: obj.charLayout === '3:2八格拼版' ? '3:2八格拼版' : '16:9四格纯图板',

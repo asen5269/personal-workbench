@@ -136,6 +136,10 @@ test('错误：配置缺失、服务商报错、返回内容不对、没有图�
 
   answer = () => json({ data: [] })
   assert.match((await finish(app, (await generate(app, { config, prompt: 'x' })).json().id)).error, /没有返回图片/)
+  answer = () => json({ error: { message: 'model gpt-image-2.6-flare requires size' } })
+  assert.match((await finish(app, (await generate(app, { config, prompt: 'x' })).json().id)).error, /model gpt-image-2\.6-flare requires size/)
+  answer = () => json({ choices: [{ message: { content: '该模型仅支持文本回复' } }] })
+  assert.match((await finish(app, (await generate(app, { config, prompt: 'x' })).json().id)).error, /仅返回文本.*该模型仅支持文本回复/)
   answer = () => json({ data: [{ b64_json: Buffer.from('not an image').toString('base64') }] })
   assert.match((await finish(app, (await generate(app, { config, prompt: 'x' })).json().id)).error, /无法识别/)
   answer = () => { throw new Error('offline') }
@@ -161,7 +165,7 @@ test('取消正在生成的任务；超时给出提示', async t => {
 })
 
 test('任务列表：进行中和失败的在列表里（任何标签页都能恢复），成功的不在，取消和关闭后消失', async t => {
-  let answer = () => new Promise(() => {})
+  let answer = (url, options) => new Promise((resolve, reject) => options?.signal?.addEventListener('abort', () => reject(new Error('aborted'))))
   const { app } = await setup(t, async (url, options) => answer(url, options), { timeout: 60000 })
   const list = async () => (await app.inject('/api/images/jobs')).json().items
 

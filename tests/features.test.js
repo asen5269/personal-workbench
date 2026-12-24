@@ -140,18 +140,18 @@ test('money: cycles, currencies and next charge', () => {
 test('overview layout drops unknown cards and adds new ones', () => {
   const layout = normalizeLayout({ v: 2, strip: [], left: ['notes', 'ghost', 'notes'], right: ['tasks'], bottom: [], hidden: ['hub'] })
   assert.deepEqual(layout.left, ['websearch', 'notes'])
-  assert.deepEqual(layout.strip, ['media', 'feed'])
+  assert.deepEqual(layout.strip, ['media', 'finance', 'feed'])
   assert.deepEqual(layout.right, ['snippets', 'knowledge', 'tools', 'tasks'])
   assert.deepEqual(layout.hidden, ['hub', 'habits', 'countdown'])
   // 最早的布局没有小卡片区：原来在左右列的小卡片挪进去（习惯打卡、倒数日随后被默认隐藏；已移除的番茄专注会被丢掉），原本隐藏的保持隐藏
   const old = normalizeLayout({ left: ['tasks', 'habits', 'notes', 'feed'], right: ['countdown', 'tools'], bottom: ['hub'], hidden: ['focus'] })
-  assert.deepEqual(old.strip, ['media', 'notes', 'feed'])
+  assert.deepEqual(old.strip, ['media', 'finance', 'notes', 'feed'])
   assert.deepEqual(old.left, ['websearch', 'tasks'])
   assert.deepEqual(old.right, ['snippets', 'knowledge', 'tools'])
   assert.deepEqual(old.hidden, ['habits', 'countdown'])
   // 上一版已有小卡片区：信息流接到后面，习惯打卡和倒数日被放进「不显示」，番茄专注被丢掉
   const v1 = normalizeLayout({ strip: ['focus', 'habits', 'notes', 'countdown'], left: ['websearch', 'tasks', 'feed'], right: ['snippets'], bottom: ['hub'], hidden: [] })
-  assert.deepEqual(v1.strip, ['notes', 'media', 'feed'])
+  assert.deepEqual(v1.strip, ['notes', 'media', 'finance', 'feed'])
   assert.deepEqual(v1.left, ['websearch', 'tasks'])
   assert.deepEqual(v1.hidden, ['habits', 'countdown'])
   assert.equal(v1.v, 3)

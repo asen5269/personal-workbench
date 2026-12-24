@@ -124,9 +124,24 @@ export function createImageClient({ fetchImpl = fetch } = {}) {
       throw connectError(error, baseUrl)
     }
     if (!response.ok) throw await upstreamError(response)
-    let data
-    try { data = (await response.json())?.data } catch { throw httpError(502, '服务商返回的内容无法解析') }
-    if (!Array.isArray(data) || !data.length) throw httpError(502, '服务商没有返回图片，请检查模型名称是否支持图片生成')
+    let payload
+    try { payload = await response.json() } catch { throw httpError(502, '服务商返回的内容无法解析') }
+    const data = payload?.data
+    if (!Array.isArray(data) || !data.length) {
+      const errMsg = (typeof payload?.error === 'string' ? payload.error : payload?.error?.message)
+        || payload?.message
+        || payload?.msg
+        || payload?.detail
+        || ''
+      if (String(errMsg).trim()) {
+        throw httpError(502, `服务商返回错误：${String(errMsg).trim().slice(0, 300)}`)
+      }
+      const chatText = payload?.choices?.[0]?.message?.content
+      if (typeof chatText === 'string' && chatText.trim()) {
+        throw httpError(502, `模型未返回图片，仅返回文本：${chatText.trim().slice(0, 200)}`)
+      }
+      throw httpError(502, '服务商没有返回图片，请检查模型名称是否支持图片生成')
+    }
     return data
   }
   return { request, download }
@@ -134,7 +149,7 @@ export function createImageClient({ fetchImpl = fetch } = {}) {
 
 const slug = text => text.replace(/[\\/:*?"<>|\x00-\x1f\s]+/g, '_').slice(0, 40).replace(/^_+|_+$/g, '') || 'image'
 
-export function registerImageStudio(app, db, { fetchImpl = fetch, directory = join(dataDirectory, 'generated', 'images'), timeout = 6 * 60 * 1000, revealFile = revealFileInFolder } = {}) {
+export function registerImageStudio(app, db, { fetchImpl = fetch, directory = join(dataDirectory, 'generated', 'images'), timeout = 6 * 60 * 1000, revealFile = revealFileInFolder, mcpFlow = null } = {}) {
   mkdirSync(directory, { recursive: true })
   db.exec(`CREATE TABLE IF NOT EXISTS gen_images (
     id TEXT PRIMARY KEY, created INTEGER NOT NULL, prompt TEXT NOT NULL, revised_prompt TEXT, model TEXT NOT NULL, mode TEXT NOT NULL,
@@ -150,11 +165,18 @@ export function registerImageStudio(app, db, { fetchImpl = fetch, directory = jo
   const { request, download } = createImageClient({ fetchImpl })
 
   async function run(job, config, params) {
-    const data = await request(config, params, job.controller.signal)
     const mode = params.references.length ? 'edit' : 'generate'
+    const mcpServerId = mcpFlow?.parseMcpServerId?.(config.baseUrl)
+    let data
+    if (mcpServerId) {
+      data = await mcpFlow.generateImages(mcpServerId, config, params, job.controller.signal)
+    } else {
+      data = await request(config, params, job.controller.signal)
+    }
     for (const item of data) {
       let buffer
-      if (typeof item?.b64_json === 'string' && item.b64_json) buffer = Buffer.from(item.b64_json, 'base64')
+      if (Buffer.isBuffer(item?.buffer)) buffer = item.buffer
+      else if (typeof item?.b64_json === 'string' && item.b64_json) buffer = Buffer.from(item.b64_json, 'base64')
       else if (typeof item?.url === 'string' && item.url) buffer = await download(item.url, job.controller.signal)
       else continue
       if (buffer.length > MAX_RESULT_BYTES) throw httpError(502, '生成的图片太大')
